@@ -104,7 +104,7 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
     for (const [i, r] of rows.entries()) {
       const label = String(r.label || "").trim().toUpperCase();
       if (!label) continue;
-      if (seen.has(label)) { problems.push(`${label} do baar aayi hai`); continue; }
+      if (seen.has(label)) { problems.push(`${label} is listed twice.`); continue; }
       seen.add(label);
 
       const stock = Math.max(0, Math.floor(Number(r.stock) || 0));
@@ -114,7 +114,8 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
 
       if (stock < heldNow) {
         problems.push(
-          `${label}: ${heldNow} abhi payment ke intezaar mein hain, isliye stock ${heldNow} se kam nahi ho sakta`
+          `${label}: ${heldNow} runner${heldNow === 1 ? " is" : "s are"} paying right now, ` +
+          `so stock cannot go below ${heldNow}. Try again in a few minutes.`
         );
         continue;
       }
@@ -140,7 +141,10 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
     const extras = await KitSize.find({ event: eventId, packageId, label: { $nin: keep } }).lean();
     for (const e of extras) {
       if ((e.reserved || 0) > 0 || (e.soldCount || 0) > 0) {
-        problems.push(`${e.label} hataai nahi — uspar bikri ya rok hai. Band karna ho to isActive off kar do.`);
+        problems.push(
+          `${e.label} was not removed — it has sales or a payment in progress. ` +
+          `Untick "On sale" to stop selling it instead.`
+        );
         continue;
       }
       await KitSize.deleteOne({ _id: e._id });
