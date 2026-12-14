@@ -222,4 +222,74 @@ router.get("/:eventId/:packageId/holds", async (req, res) => {
   }
 });
 
+/* ── Reviews — padho aur faisla karo ─────────────────────
+   Alag admin file nahi banayi: package ka hissa hai, aur admin ko
+   ek hi jagah par sab milna chahiye. */
+router.get("/:eventId/:packageId/reviews", async (req, res) => {
+  try {
+    const KitReview = require("../models/KitReview");
+    const status = req.query.status || "";
+
+    const q = { event: req.params.eventId, packageId: req.params.packageId };
+    if (status) q.status = status;
+
+    const rows = await KitReview.find(q)
+      .populate("user", "name email")
+      .sort({ status: 1, createdAt: -1 })
+      .limit(300)
+      .lean();
+
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const r of await KitReview.find(
+      { event: req.params.eventId, packageId: req.params.packageId }
+    ).select("status").lean()) {
+      counts[r.status] = (counts[r.status] || 0) + 1;
+    }
+
+    res.json({
+      success: true,
+      counts,
+      reviews: rows.map((r) => ({
+        id:         r._id,
+        name:       r.displayName,
+        email:      r.user?.email || "",
+        rating:     r.rating,
+        text:       r.text,
+        photo:      r.photo || "",
+        tshirtSize: r.tshirtSize || "",
+        status:     r.status,
+        note:       r.moderationNote || "",
+        date:       r.createdAt,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/* Approve / reject. Review ka text yahan se badla nahi ja sakta —
+   kisi aur ke shabd badal kar publish karna review ko jhooth bana
+   deta hai. Sirf dikhana ya na dikhana. */
+router.put("/review/:reviewId", async (req, res) => {
+  try {
+    const KitReview = require("../models/KitReview");
+    const status = String(req.body.status || "");
+
+    if (!["pending", "approved", "rejected"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Unknown status" });
+    }
+
+    const r = await KitReview.findByIdAndUpdate(
+      req.params.reviewId,
+      { $set: { status, moderationNote: String(req.body.note || "").slice(0, 500) } },
+      { new: true }
+    );
+    if (!r) return res.status(404).json({ success: false, message: "Review not found" });
+
+    res.json({ success: true, status: r.status });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 module.exports = router;

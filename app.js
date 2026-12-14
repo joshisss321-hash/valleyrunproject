@@ -111,6 +111,11 @@ app.use("/api/stories", require("./routes/stories.public"));
    Sirf ek signed token wapas karta hai; kuch public expose nahi hota. */
 app.use("/api/track",   require("./routes/marketing.public"));
 
+/* Premium Race Kit ke reviews. Homepage wale testimonials se alag
+   raasta aur alag collection — unhe product review bana dena jhooth
+   hota. */
+app.use("/api/kit-reviews", require("./routes/kitReviews"));
+
 /* ── ADMIN ── */
 app.use("/api/admin/events",         adminEvents);
 app.use("/api/admin/submissions",    adminSubmissions);
