@@ -95,6 +95,7 @@ const WRITABLE = [
   "price", "mrp", "sku", "stock", "weightGm", "lowStockAt",
   "sourceRegion",                      // medal ke liye = event ka naam
   "isPublished", "isFeatured", "sortOrder",
+  "shipsAlone",                        // doosri jagah pada hai — akela hi bikega
   "shippingNote", "returnNote", "seoTitle", "seoDescription",
 ];
 

@@ -42,6 +42,11 @@ const publicMedal = (p) => {
     left:    left > 0 && left <= 10 ? left : null,
     maxQty:  Math.min(left, 10),
 
+    /* Ye medal akela hi ja sakta hai — frontend isse cart mein
+       milane se rokta hai, aur checkout server par bhi jaanchta
+       hai. Dono jagah isliye: ek bina doosre ke adhoora hai. */
+    shipsAlone: !!p.shipsAlone,
+
     shippingNote: p.shippingNote || "",
     returnNote:   p.returnNote   || "",
   };

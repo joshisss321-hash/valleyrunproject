@@ -92,6 +92,17 @@ const storeProductSchema = new mongoose.Schema(
        ho jaate. */
     kind: { type: String, enum: ["store", "medal"], default: "store", index: true },
 
+    /* ── Akela jaane wala saamaan ──
+       Kuch medal doosri jagah rakhe hain. Unhe baaki medals ke saath
+       ek hi parcel mein nahi bheja ja sakta, aur ek order ka ek hi
+       address aur ek hi shipping hota hai.
+
+       Isliye aisa medal apne akele order mein hi khareeda ja sakta
+       hai. Slug hardcode karne ke bajaye flag isliye — agli baar
+       kisi aur medal ke saath yahi baat hui to admin se tick kar
+       dena, code chhedna nahi padega. */
+    shipsAlone: { type: Boolean, default: false },
+
     isPublished:  { type: Boolean, default: false },      // default BAND
     isFeatured:   { type: Boolean, default: false },
     isBestSeller: { type: Boolean, default: false },

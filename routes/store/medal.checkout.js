@@ -145,6 +145,35 @@ router.post("/checkout", async (req, res) => {
         unitPrice,
         lineTotal: unitPrice * qty,
         weightGm: product.weightGm || 0,
+        slug:       product.slug,
+        shipsAlone: !!product.shipsAlone,
+      });
+    }
+
+    /* ── Jo medal doosri jagah pada hai, wo akela hi jayega ──
+       Ek order ka ek hi parcel, ek hi shipping, ek hi tracking. Do
+       alag jagah se saamaan ek order mein daal diya to ya to kisi
+       ek ki shipping muft chali jayegi, ya parcel do baar jayega
+       aur tracking ek hi dikhega.
+
+       Frontend pehle hi rokta hai, par wo bharosa karne layak nahi
+       — cart browser mein pada rehta hai aur purana ho sakta hai,
+       aur request seedha bhi bheji ja sakti hai. Asli rok yahi hai.
+
+       Ek hi medal ki do-teen copy chalengi — wo ek hi jagah se aa
+       rahi hain. Rok sirf alag-alag medal milane par hai. */
+    const alone = lines.filter((l) => l.shipsAlone);
+    if (alone.length && lines.length > 1) {
+      const names = alone.map((l) => l.name);
+      return res.status(400).json({
+        success: false,
+        code: "SHIPS_ALONE",
+        slugs: alone.map((l) => l.slug),     // frontend inhe cart se alag kar sake
+        aloneNames: names,
+        message:
+          names.length === 1
+            ? names[0] + " is kept at a different place, so it has to be ordered on its own. Please check it out separately."
+            : "Some of these medals are kept at a different place and have to be ordered on their own.",
       });
     }
 
