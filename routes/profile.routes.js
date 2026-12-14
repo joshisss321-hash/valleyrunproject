@@ -229,6 +229,11 @@ router.get("/", protectUser, async (req, res) => {
         discountAmount: reg.discountAmount || 0,
         couponCode:     reg.couponCode || "",
 
+        /* Khali = Medal Only, jaisa aaj tak har registration hai.
+           Frontend isi par dekh kar T-shirt wali line dikhata hai. */
+        packageLabel:   reg.packageLabel || "",
+        tshirtSize:     reg.tshirtSize   || "",
+
         event: {
           slug:       slug,
           title:      reg.event?.title || slug,

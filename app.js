@@ -124,6 +124,11 @@ app.use("/api/admin/marketing",      require("./routes/admin.marketing"));
    bandha nahi. Wajah: admin ko switch on karne se PEHLE products
    aur stock bharne hote hain. Andar `protect` laga hai. */
 app.use("/api/admin/medal-store",   require("./routes/store/admin.medals"));
+/* Event packages (T-shirt kit). Admin hissa hamesha chalu — taaki
+   sab bhar kar, photo lagakar, stock daal kar HI public flag on
+   kiya jaaye. Public taraf EVENT_TSHIRT_PACKAGE_ENABLED ke bina
+   kuch nahi dikhta. */
+app.use("/api/admin/packages",      require("./routes/admin.packages"));
 app.use("/api/admin",                adminStats);
 app.use("/api/admin/users",          adminUsers);
 app.use("/api/admin/leaderboard",    adminLeaderboard);

@@ -35,6 +35,68 @@ const eventSchema = new mongoose.Schema(
     // ── Categories ──────────────────────────────────────────
     categories: { type: [String], default: ["5km", "10km", "21km"] },
 
+    /* ══ Registration packages ══════════════════════════════
+       Medal Only is NOT in this array. It is always there, built
+       from the event's own price — exactly as registration has
+       always worked. Isliye kisi purane event ko chhedna nahi
+       padta aur na koi migration chahiye: khali array = aaj jaisa.
+
+       Yahan sirf EXTRA packages aate hain (abhi T-shirt; aage
+       trophy, ya kuch aur). Array isliye, boolean nahi — warna
+       agli baar poora code dobara likhna padta.
+
+       Daam poora bundle ka hai, medal ke upar "+itna" nahi. Admin
+       jo likhta hai wahi charge hota hai; early-bird badalne par
+       kit ka daam apne aap nahi hilta.                            */
+    packages: {
+      type: [{
+        _id: false,
+        id:   { type: String, required: true },   // "medal-tshirt"
+        kind: { type: String, default: "medal_tshirt" },
+
+        label:       { type: String, default: "" },
+        badge:       { type: String, default: "" },   // "PREMIUM RACE KIT"
+        description: { type: String, default: "" },
+
+        /* Poora bundle daam. 0 ya khali = kabhi nahi bikega */
+        price: { type: Number, default: 0, min: 0 },
+
+        isActive:  { type: Boolean, default: false },
+        sortOrder: { type: Number,  default: 0 },
+
+        /* Size chunna zaroori hai? T-shirt ke liye haan. */
+        requiresSize: { type: Boolean, default: false },
+
+        /* Saaman ki jaankari — sab admin bharta hai. Jo nahi bhara,
+           wo page par dikhta hi nahi. Hum fabric/GSM apne mann se
+           nahi likhte: wo jhooth hoga aur wapsi ka jhagda banega. */
+        product: {
+          title:          { type: String, default: "" },
+          description:    { type: String, default: "" },
+          fabric:         { type: String, default: "" },
+          care:           { type: String, default: "" },
+          colours:        { type: [String], default: [] },
+          sizeChartImage: { type: String, default: "" },
+
+          images: {
+            type: [{
+              _id:  false,
+              url:  { type: String, default: "" },
+              alt:  { type: String, default: "" },
+              view: { type: String, default: "gallery" },   // front | back | gallery
+            }],
+            default: [],
+          },
+        },
+      }],
+      default: [],
+    },
+
+    /* Medal Only band bhi ki ja sakti hai (jaise kisi event mein sirf
+       kit bechni ho). Default true — yaani aaj jaisa. Dono band nahi
+       ho sakte; wo jaanch utils/eventPackages.js mein hai. */
+    medalOnlyEnabled: { type: Boolean, default: true },
+
     /* ── Challenge kis tarah ka hai ──
        "distance" = purana wala: ek baar doori poori karo, proof bhejo.
        "streak"   = roz ki aadat: window mein itne din activity karo.

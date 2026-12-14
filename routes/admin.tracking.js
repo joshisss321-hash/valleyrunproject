@@ -85,6 +85,8 @@ const matchRows = async (eventSlug, rows) => {
       registrationId: String(reg._id),
       name:           reg.user?.name  || "",
       email:          reg.user?.email || "",
+      packageLabel:   reg.packageLabel || "Medal Only",
+      tshirtSize:     reg.tshirtSize   || "",
       phone,
       bibNumber:      reg.bibNumber || "",
       currentStatus:  reg.medalStatus || "pending",

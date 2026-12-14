@@ -1,0 +1,221 @@
+const express = require("express");
+const router  = express.Router();
+
+const { protect } = require("../middleware/auth");
+const Event    = require("../models/Event");
+const KitSize  = require("../models/KitSize");
+const OrderKit = require("../models/OrderKit");
+const Registration = require("../models/Registration");
+const { listPackages, sizesFor, sweepHolds, kitEnabled } = require("../utils/eventPackages");
+
+/* Event ke packages ka admin hissa.
+ *
+ * Package ki CONFIG (naam, daam, photo, description) Event ke andar
+ * rehti hai aur maujooda admin event form se hi save hoti hai — wo
+ * route poora `req.body` likhta hai, isliye wahan kuch badalna nahi
+ * pada.
+ *
+ * Yahan sirf wo cheezein hain jo us form se nahi ho saktin:
+ * size ki ginti (atomic honi chahiye) aur bikri ki report.
+ *
+ * ⚠️ Ye saara admin hissa feature flag ke BINA bhi chalta hai —
+ * taaki aap pehle sab bhar sako, photo lagao, stock daalo, aur
+ * flag baad mein on karo. Public taraf flag ke bina kuch nahi
+ * dikhta.
+ */
+
+/* Har route par login zaroori — ek hi line, taaki aage koi naya
+   route jodte waqt `protect` lagana bhoolna mumkin hi na ho.
+   (admin.medals.js bhi yahi karta hai.) */
+router.use(protect);
+
+/* ── Overview: kis event par kya laga hai ───────────────── */
+router.get("/:eventId", async (req, res) => {
+  try {
+    const event = await Event.findById(req.params.eventId).lean();
+    if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+
+    await sweepHolds().catch(() => {});
+
+    /* listPackages flag band hone par extra packages chhupa deta
+       hai — par admin ko to dikhne hi chahiye, warna wo bharega
+       kaise. Isliye yahan seedha raw config. */
+    const packages = [];
+    for (const p of event.packages || []) {
+      const sizes = await KitSize.find({ event: event._id, packageId: p.id })
+        .sort({ sortOrder: 1, label: 1 }).lean();
+
+      const sold = await Registration.countDocuments({
+        event: event._id, packageId: p.id, status: "paid",
+      });
+
+      packages.push({
+        ...p,
+        sold,
+        sizes: sizes.map((s) => ({
+          label:     s.label,
+          isActive:  s.isActive !== false,
+          stock:     s.stock || 0,
+          reserved:  s.reserved || 0,
+          available: Math.max(0, (s.stock || 0) - (s.reserved || 0)),
+          soldCount: s.soldCount || 0,
+          sortOrder: s.sortOrder || 0,
+        })),
+      });
+    }
+
+    res.json({
+      success: true,
+      featureEnabled:   kitEnabled(),
+      medalOnlyEnabled: event.medalOnlyEnabled !== false,
+      medalOnlyPrice:   event.price,
+      livePackages:     listPackages(event).map((p) => p.id),
+      packages,
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/* ── Sizes set karo ──────────────────────────────────────
+   Poori list ek saath: [{ label, isActive, stock, sortOrder }]
+
+   Stock SET hota hai, jodta nahi. Par `reserved` ko haath nahi
+   lagaya jaata — wo abhi chal rahe payments ki rok hai.
+
+   Stock ko `reserved` se neeche nahi le ja sakte: jo log abhi paise
+   de rahe hain unka saaman chheen lena sabse bura hoga. */
+router.put("/:eventId/:packageId/sizes", async (req, res) => {
+  try {
+    const { eventId, packageId } = req.params;
+    const rows = Array.isArray(req.body.sizes) ? req.body.sizes : [];
+
+    const event = await Event.findById(eventId).lean();
+    if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+
+    const cfg = (event.packages || []).find((p) => p.id === packageId);
+    if (!cfg) return res.status(404).json({ success: false, message: "Package not found" });
+
+    await sweepHolds().catch(() => {});
+
+    const problems = [];
+    const seen = new Set();
+
+    for (const [i, r] of rows.entries()) {
+      const label = String(r.label || "").trim().toUpperCase();
+      if (!label) continue;
+      if (seen.has(label)) { problems.push(`${label} do baar aayi hai`); continue; }
+      seen.add(label);
+
+      const stock = Math.max(0, Math.floor(Number(r.stock) || 0));
+
+      const existing = await KitSize.findOne({ event: eventId, packageId, label }).lean();
+      const heldNow  = existing?.reserved || 0;
+
+      if (stock < heldNow) {
+        problems.push(
+          `${label}: ${heldNow} abhi payment ke intezaar mein hain, isliye stock ${heldNow} se kam nahi ho sakta`
+        );
+        continue;
+      }
+
+      await KitSize.findOneAndUpdate(
+        { event: eventId, packageId, label },
+        {
+          $set: {
+            isActive:  r.isActive !== false,
+            stock,
+            sortOrder: Number(r.sortOrder) || i,
+          },
+          $setOnInsert: { reserved: 0, soldCount: 0 },
+        },
+        { upsert: true, new: true }
+      );
+    }
+
+    /* Jo list mein nahi bheji gayi wo hata do — par sirf tab jab
+       uspar na stock bacha ho na koi rok. Warna chup-chaap bikne
+       wali size gayab ho jaati. */
+    const keep = [...seen];
+    const extras = await KitSize.find({ event: eventId, packageId, label: { $nin: keep } }).lean();
+    for (const e of extras) {
+      if ((e.reserved || 0) > 0 || (e.soldCount || 0) > 0) {
+        problems.push(`${e.label} hataai nahi — uspar bikri ya rok hai. Band karna ho to isActive off kar do.`);
+        continue;
+      }
+      await KitSize.deleteOne({ _id: e._id });
+    }
+
+    const sizes = await sizesFor(eventId, packageId);
+    res.json({ success: true, sizes, problems });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/* ── Kaunsi size kitni bik gayi ──────────────────────────
+   Packing list — admin ko yahi chahiye hota hai dispatch ke din. */
+router.get("/:eventId/:packageId/orders", async (req, res) => {
+  try {
+    const { eventId, packageId } = req.params;
+
+    const regs = await Registration.find({ event: eventId, packageId, status: "paid" })
+      .populate("user", "name email phone address1 address2 landmark city state pincode")
+      .sort({ createdAt: 1 })
+      .lean();
+
+    const bySize = {};
+    for (const r of regs) {
+      const s = r.tshirtSize || "—";
+      bySize[s] = (bySize[s] || 0) + 1;
+    }
+
+    res.json({
+      success: true,
+      total: regs.length,
+      bySize,
+      rows: regs.map((r, i) => ({
+        sr:          i + 1,
+        bibNumber:   r.bibNumber || "",
+        name:        r.user?.name  || "",
+        email:       r.user?.email || "",
+        phone:       r.user?.phone || "",
+        tshirtSize:  r.tshirtSize  || "",
+        amount:      r.amount      || 0,
+        medalStatus: r.medalStatus || "pending",
+        trackingId:  r.trackingId  || "",
+        address:     [r.user?.address1, r.user?.address2, r.user?.landmark,
+                      r.user?.city, r.user?.state, r.user?.pincode]
+                       .filter(Boolean).join(", "),
+        date: r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-IN") : "",
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/* ── Abhi kitni rok lagi hui hai ─────────────────────────
+   Debug ke liye: stock kam dikhe to yahan se pata chalta hai ki
+   kitne payment beech mein atke hain. */
+router.get("/:eventId/:packageId/holds", async (req, res) => {
+  try {
+    await sweepHolds().catch(() => {});
+    const holds = await OrderKit.find({
+      event: req.params.eventId, packageId: req.params.packageId, status: "held",
+    }).sort({ heldAt: -1 }).lean();
+
+    res.json({
+      success: true,
+      total: holds.length,
+      holds: holds.map((h) => ({
+        orderId: h.orderId, email: h.email, size: h.tshirtSize,
+        payable: h.payable, heldAt: h.heldAt,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+module.exports = router;

@@ -1,0 +1,340 @@
+/* Event ke packages — resolve, jaanch, daam, aur size ki rok.
+ *
+ * Poora hisaab EK hi jagah, kyunki paisa teen jagah se guzarta hai
+ * (create-order, verify, webhook) aur teeno ka jawab ek hona chahiye.
+ *
+ * Do pakke usool:
+ *   1. Daam hamesha server se. Client jo bheje, dekha bhi nahi jaata.
+ *   2. Medal Only ka raasta chhua nahi jaata. Jahan package nahi
+ *      chuna gaya, sab kuch bilkul waisa chalta hai jaisa aaj chalta
+ *      hai — koi naya hisaab beech mein nahi aata.
+ */
+
+const KitSize  = require("../models/KitSize");
+const OrderKit = require("../models/OrderKit");
+const { effectivePrice } = require("./pricing");
+
+/* Rok kitni der tikti hai. Medal store mein bhi 20 minute hai —
+   itne mein Razorpay ka page khulta, UPI aata, aur payment ho jaati
+   hai. Isse kam rakha to dheere net wale ka hold beech mein chhoot
+   jaata. */
+const HOLD_MINUTES = 20;
+
+const MEDAL_ONLY = "medal-only";
+
+/* ── Master switch ────────────────────────────────────────
+   Jab tak Render par ye true nahi hota, extra packages na kahin
+   dikhte hain na khareede ja sakte hain — chahe admin ne event
+   par on kar rakha ho. Ek hi jagah jaanch, isliye koi raasta
+   isse bach nahi sakta.
+
+   Flag off = site bilkul aaj jaisi. */
+const kitEnabled = () =>
+  String(process.env.EVENT_TSHIRT_PACKAGE_ENABLED || "").toLowerCase() === "true";
+
+/* ── Event ke saare packages, ek list mein ──────────────────
+   Medal Only hamesha pehla, kyunki wahi default hai aur wahi aaj
+   tak chal raha hai. */
+const listPackages = (event) => {
+  const out = [];
+
+  if (event?.medalOnlyEnabled !== false) {
+    out.push({
+      id:    MEDAL_ONLY,
+      kind:  "medal",
+      label: "Medal Only",
+      description: "Complete your challenge and earn your exclusive premium finisher medal.",
+      price: effectivePrice(event),
+      requiresSize: false,
+      isActive: true,
+      sortOrder: 0,
+      product: null,
+    });
+  }
+
+  /* Flag band = extra packages hain hi nahi */
+  if (!kitEnabled()) return out;
+
+  for (const p of event?.packages || []) {
+    if (!p?.isActive) continue;
+    if (!(Number(p.price) > 0)) continue;   // daam set nahi = bikega hi nahi
+    out.push({
+      id:    p.id,
+      kind:  p.kind || "medal_tshirt",
+      label: p.label || p.id,
+      badge: p.badge || "",
+      description: p.description || "",
+      price: Number(p.price),
+      requiresSize: !!p.requiresSize,
+      isActive: true,
+      sortOrder: Number(p.sortOrder) || 1,
+      product: p.product || null,
+    });
+  }
+
+  return out.sort((a, b) => a.sortOrder - b.sortOrder);
+};
+
+/* ── Ek package ka config (raw, Event ke andar se) ───────── */
+const findPackage = (event, packageId) => {
+  if (!packageId || packageId === MEDAL_ONLY) return null;
+  return (event?.packages || []).find((p) => p.id === packageId) || null;
+};
+
+/* ── Sizes, ginti ke saath ────────────────────────────────
+   `available` = stock − reserved. Admin ne size band ki ho to
+   available 0 hi maana jaata hai. */
+const sizesFor = async (eventId, packageId) => {
+  const rows = await KitSize.find({ event: eventId, packageId })
+    .sort({ sortOrder: 1, label: 1 })
+    .lean();
+
+  return rows.map((r) => {
+    const avail = Math.max(0, (r.stock || 0) - (r.reserved || 0));
+    return {
+      label:     r.label,
+      isActive:  r.isActive !== false,
+      available: r.isActive === false ? 0 : avail,
+      inStock:   r.isActive !== false && avail > 0,
+    };
+  });
+};
+
+/* ── Public payload ──────────────────────────────────────
+   Jo frontend ko bhejna hai. Exact ginti nahi bhejte — "3 left"
+   tabhi jab sach mein kam ho; warna sirf "in stock"/"out". */
+const publicPackages = async (event) => {
+  const list = listPackages(event);
+  const out = [];
+
+  for (const p of list) {
+    const row = { ...p };
+
+    if (p.requiresSize) {
+      const sizes = await sizesFor(event._id, p.id);
+      row.sizes = sizes.map((s) => ({
+        label:   s.label,
+        inStock: s.inStock,
+        left:    s.available > 0 && s.available <= 5 ? s.available : null,
+      }));
+
+      /* Koi size bachi hi nahi, ya ek bhi photo nahi lagi —
+         to package khareeda nahi ja sakta. Aadha-adhoora package
+         dikhana aur checkout par mana karna sabse bura hota. */
+      const anySize  = row.sizes.some((s) => s.inStock);
+      const anyImage = (p.product?.images || []).some((i) => i.url);
+      row.buyable    = anySize && anyImage;
+      row.notReady   = !anyImage;
+    } else {
+      row.buyable = true;
+    }
+
+    out.push(row);
+  }
+
+  return out;
+};
+
+/* ── Chuna hua package jaancho aur uska daam nikaalo ──────
+   create-order yahi call karta hai. Yahan se nikla `price` hi
+   Razorpay tak jaata hai — client ka bheja number kahin use nahi
+   hota.
+
+   Lautata hai: { ok, package, price, medalPart, requiresSize } ya
+   { ok: false, code, message }. */
+const resolveSelection = async ({ event, packageId, tshirtSize }) => {
+  /* Kuch chuna hi nahi, ya Medal Only — purana raasta, bina kisi
+     nayi shart ke */
+  if (!packageId || packageId === MEDAL_ONLY) {
+    if (event?.medalOnlyEnabled === false) {
+      return {
+        ok: false, code: "PACKAGE_REQUIRED",
+        message: "Please choose a package to continue.",
+      };
+    }
+    return {
+      ok: true,
+      isMedalOnly: true,
+      packageId: MEDAL_ONLY,
+      label: "Medal Only",
+      price: effectivePrice(event),
+      medalPart: effectivePrice(event),
+      requiresSize: false,
+    };
+  }
+
+  if (!kitEnabled()) {
+    return {
+      ok: false, code: "PACKAGE_UNAVAILABLE",
+      message: "That package is not available for this event.",
+    };
+  }
+
+  const cfg = findPackage(event, packageId);
+  if (!cfg || !cfg.isActive) {
+    return {
+      ok: false, code: "PACKAGE_UNAVAILABLE",
+      message: "That package is not available for this event.",
+    };
+  }
+
+  const price = Number(cfg.price) || 0;
+  if (price < 1) {
+    return {
+      ok: false, code: "PACKAGE_NO_PRICE",
+      message: "That package is not available right now.",
+    };
+  }
+
+  /* Photo hi nahi lagi to bechna nahi hai — banda kya khareed raha
+     hai use pata hi nahi chalega */
+  const anyImage = (cfg.product?.images || []).some((i) => i.url);
+  if (!anyImage) {
+    console.warn(`⚠️ Package ${packageId} (${event.slug}) par ek bhi photo nahi — checkout roka`);
+    return {
+      ok: false, code: "PACKAGE_NOT_READY",
+      message: "That package is not available right now.",
+    };
+  }
+
+  let size = "";
+  if (cfg.requiresSize) {
+    size = String(tshirtSize || "").trim().toUpperCase();
+    if (!size) {
+      return {
+        ok: false, code: "SIZE_REQUIRED",
+        message: "Please choose a size.",
+      };
+    }
+
+    const row = await KitSize.findOne({ event: event._id, packageId, label: size }).lean();
+    if (!row || row.isActive === false) {
+      return {
+        ok: false, code: "SIZE_UNAVAILABLE",
+        message: "That size is not available. Please pick another one.",
+      };
+    }
+    if (Math.max(0, (row.stock || 0) - (row.reserved || 0)) < 1) {
+      return {
+        ok: false, code: "SIZE_OUT_OF_STOCK",
+        message: `Size ${size} has just gone out of stock. Please pick another one.`,
+      };
+    }
+  }
+
+  /* Coupon sirf medal wale hisse par lagta hai, poore kit par nahi.
+     T-shirt mein asli lagat hai; 10% ka coupon kit par teen guna
+     chhoot de deta.
+
+     medalPart = us event ka abhi ka medal daam, par package daam se
+     zyada kabhi nahi (admin ne kit ko medal se sasta rakh diya to
+     bhi hisaab minus mein na jaaye). */
+  const medalPart = Math.min(price, effectivePrice(event) || price);
+
+  return {
+    ok: true,
+    isMedalOnly: false,
+    packageId,
+    label: cfg.label || packageId,
+    kind:  cfg.kind  || "medal_tshirt",
+    price,
+    medalPart,
+    requiresSize: !!cfg.requiresSize,
+    tshirtSize: size,
+  };
+};
+
+/* ── Size rok lo ──────────────────────────────────────────
+   Ek hi atomic update: shart ke saath `reserved` badhao. Mongo ek
+   document par ek hi update chalata hai, isliye do log ek saath
+   aakhri size maangein to ek hi jeetega. */
+const holdSize = async ({ eventId, packageId, label }) => {
+  const row = await KitSize.findOneAndUpdate(
+    {
+      event: eventId,
+      packageId,
+      label,
+      isActive: true,
+      $expr: { $gte: [{ $subtract: ["$stock", { $ifNull: ["$reserved", 0] }] }, 1] },
+    },
+    { $inc: { reserved: 1 } },
+    { new: true }
+  );
+
+  if (!row) return { ok: false, reason: "That size has just gone out of stock." };
+  return { ok: true };
+};
+
+/* ── Rok chhod do ─────────────────────────────────────────
+   0 se neeche kabhi nahi — $max se roka hua hai. */
+const releaseSize = async ({ eventId, packageId, label }) => {
+  await KitSize.findOneAndUpdate(
+    { event: eventId, packageId, label },
+    [{ $set: { reserved: { $max: [0, { $subtract: [{ $ifNull: ["$reserved", 0] }, 1] }] } } }]
+  );
+};
+
+/* ── Payment pakka: ab stock sach mein ghatao ─────────────
+   `held → applied` ka flip atomic hai, isliye webhook aur verify
+   dono ek saath aa jaayein to bhi ye ek hi baar chalta hai. */
+const applyKit = async (orderId) => {
+  const kit = await OrderKit.findOneAndUpdate(
+    { orderId, status: "held" },
+    { $set: { status: "applied" } },
+    { new: false }
+  );
+
+  if (!kit) return null;              // pehle hi ho chuka, ya rok thi hi nahi
+
+  if (kit.tshirtSize) {
+    await KitSize.findOneAndUpdate(
+      { event: kit.event, packageId: kit.packageId, label: kit.tshirtSize, stock: { $gte: 1 } },
+      [{
+        $set: {
+          stock:     { $subtract: ["$stock", 1] },
+          reserved:  { $max: [0, { $subtract: [{ $ifNull: ["$reserved", 0] }, 1] }] },
+          soldCount: { $add: [{ $ifNull: ["$soldCount", 0] }, 1] },
+        },
+      }]
+    );
+  }
+
+  return kit;
+};
+
+/* ── Bhooli hui rok saaf karo ─────────────────────────────
+   Cron nahi hai, isliye safai wahin hoti hai jahan kaam ho raha
+   hai — har naye order se pehle. Medal store bhi yahi karta hai. */
+const sweepHolds = async () => {
+  const cutoff = new Date(Date.now() - HOLD_MINUTES * 60 * 1000);
+  const stale = await OrderKit.find({ status: "held", heldAt: { $lt: cutoff } }).limit(50);
+
+  for (const kit of stale) {
+    const taken = await OrderKit.findOneAndUpdate(
+      { _id: kit._id, status: "held" },
+      { $set: { status: "released" } }
+    );
+    if (!taken) continue;             // koi aur pehle le gaya
+    if (kit.tshirtSize) {
+      await releaseSize({ eventId: kit.event, packageId: kit.packageId, label: kit.tshirtSize })
+        .catch(() => {});
+    }
+  }
+
+  return stale.length;
+};
+
+module.exports = {
+  MEDAL_ONLY,
+  HOLD_MINUTES,
+  kitEnabled,
+  listPackages,
+  publicPackages,
+  findPackage,
+  sizesFor,
+  resolveSelection,
+  holdSize,
+  releaseSize,
+  applyKit,
+  sweepHolds,
+};

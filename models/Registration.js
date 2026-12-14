@@ -23,6 +23,16 @@ const registrationSchema = new mongoose.Schema(
     // ── 🎽 BIB NUMBER ────────────────────────────────────────
     bibNumber: { type: String, default: "" },
 
+    /* ── 📦 PACKAGE ───────────────────────────────────────────
+       Khali = Medal Only. Saari purani registrations khali hain
+       aur unhe aise hi rehna chahiye — na migration, na koi
+       default bhar kar unka matlab badalna.
+
+       Padhte waqt hamesha `packageId || "medal-only"` socho. */
+    packageId:    { type: String, default: "" },
+    packageLabel: { type: String, default: "" },
+    tshirtSize:   { type: String, default: "" },
+
     // ── 🎟️ COUPON / REFERRAL ─────────────────────────────────
     couponCode:     { type: String, default: "" },
     discountAmount: { type: Number, default: 0 },

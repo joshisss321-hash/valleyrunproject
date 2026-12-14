@@ -1,4 +1,6 @@
 const Registration = require("../models/Registration");
+const OrderKit = require("../models/OrderKit");
+const { applyKit } = require("./eventPackages");
 const { generateBib } = require("./bib");
 const { markCouponUsed, creditReferral } = require("./referral");
 
@@ -80,6 +82,26 @@ const completeRegistration = async ({
   // waise hi chalta hai jaise pehle chalta tha
   const attribution = await pickAttribution(orderId, event._id);
 
+  /* ── Package ka parcha ────────────────────────────────────
+     Order banate waqt likha gaya tha. verify-payment aur webhook
+     DONO yahi function call karte hain, isliye dono ko package aur
+     size mil jaata hai — aur webhook ki file chhuni nahi padti.
+
+     Na mile (yaani Medal Only) to neeche sab kuch bilkul waise hi
+     chalta hai jaise aaj tak chal raha hai.
+
+     Daam bhi yahin se: `amountPaid` jo bheja gaya hai wo event.price
+     se bana hai, aur kit ka daam usse alag hai. Dobara hisaab lagane
+     se record jhootha ho jaata. */
+  let kit = null;
+  try {
+    kit = orderId ? await OrderKit.findOne({ orderId }).lean() : null;
+  } catch (err) {
+    console.error("⚠️ OrderKit padhne mein dikkat:", err.message);
+  }
+
+  const finalAmount = kit ? kit.payable : amountPaid;
+
   let registration;
   try {
     registration = await Registration.create({
@@ -89,7 +111,12 @@ const completeRegistration = async ({
       category,
       paymentId,
       orderId,
-      amount:      amountPaid,
+      amount:      finalAmount,
+      ...(kit ? {
+        packageId:    kit.packageId,
+        packageLabel: kit.packageLabel,
+        tshirtSize:   kit.tshirtSize || "",
+      } : {}),
       status:      "paid",
       medalStatus: "pending",
       bibNumber,
@@ -109,6 +136,25 @@ const completeRegistration = async ({
   }
 
   console.log(`✅ Registration saved: ${user.email} | ${event.slug} | ${bibNumber}`);
+
+  /* ── Ab stock sach mein ghatao ───────────────────────────
+     Registration ban jaane ke BAAD, pehle nahi: order ulta hota to
+     registration fail hone par stock ghat chuka hota.
+
+     `held → applied` ka flip atomic hai, isliye webhook aur verify
+     dono ek saath aa jaayein to bhi ye ek hi baar chalta hai. Upar
+     wala `existing` waala raasta yahan tak aata hi nahi, to dobara
+     ghatne ka sawaal hi nahi. */
+  if (kit && kit.status === "held") {
+    try {
+      await applyKit(orderId);
+    } catch (err) {
+      /* Stock ki ginti bigadna bura hai, par registration ban chuki
+         hai aur paisa aa chuka hai — use rokna usse zyada bura
+         hoga. Shor machao, aage badho. */
+      console.error(`❌ Kit stock apply fail (${orderId}):`, err.message);
+    }
+  }
 
   // ── Side-effects: sirf pehli baar, aur inme se koi fail ho to
   //    registration par asar nahi padta (dono khud errors nigalte hain)

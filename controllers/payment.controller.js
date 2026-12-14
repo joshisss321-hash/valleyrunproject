@@ -7,6 +7,7 @@ const sendEmail = require("../utils/sendEmail");
 const { resolveDiscount, encodePromo, decodePromo } = require("../utils/referral");
 const { completeRegistration } = require("../utils/completeRegistration");
 const { safeUrl } = require("../utils/safeUrl");
+const OrderKit = require("../models/OrderKit");
 const {
   findDuplicateRegistration,
   duplicateMessage,
@@ -167,6 +168,38 @@ const createOrder = async (req, res) => {
       }
     }
 
+    /* ── Package chuna gaya hai? ──────────────────────────────
+       Kuch na bheja ho to ye poora block chhoot jaata hai aur neeche
+       wala hisaab bilkul waise chalta hai jaise aaj tak chal raha
+       hai. Medal Only ka raasta isse bilkul nahi badla.
+
+       Flag band ho to resolveSelection khud mana kar deta hai. */
+    const pkgs = require("../utils/eventPackages");
+    const wantsPackage =
+      event && req.body.packageId && req.body.packageId !== pkgs.MEDAL_ONLY;
+
+    let selection = null;
+
+    if (wantsPackage) {
+      /* Bhooli hui rok pehle saaf — cron nahi hai, safai yahin hoti
+         hai jahan kaam ho raha hai */
+      await pkgs.sweepHolds().catch(() => {});
+
+      selection = await pkgs.resolveSelection({
+        event,
+        packageId:  req.body.packageId,
+        tshirtSize: req.body.tshirtSize,
+      });
+
+      if (!selection.ok) {
+        return res.status(400).json({
+          success: false,
+          code:    selection.code,
+          message: selection.message,
+        });
+      }
+    }
+
     /* Early bird khatam ho chuka ho to nayi keemat hi lagegi.
        Ye hisaab server par hota hai — page par purana daam khula pada ho
        to bhi charge wahi hoga jo abhi sach mein hai. */
@@ -179,7 +212,11 @@ const createOrder = async (req, res) => {
     // — warna us event ki registration hi band ho jaati.
     let originalAmount = serverPrice > 0 ? serverPrice : clientPrice;
 
-    if (serverPrice > 0 && clientPrice > 0 && serverPrice !== clientPrice) {
+    /* Package chuna hai to uska bundle daam hi chalega. Client ne jo
+       bheja wo yahan bhi dekha tak nahi jaata. */
+    if (selection && !selection.isMedalOnly) originalAmount = selection.price;
+
+    if (!selection && serverPrice > 0 && clientPrice > 0 && serverPrice !== clientPrice) {
       console.warn(
         `⚠️ Price mismatch for ${eventSlug}: client bheja ₹${clientPrice}, server ₹${serverPrice}. Server wali li gayi.`
       );
@@ -199,10 +236,20 @@ const createOrder = async (req, res) => {
     let referrerId    = "";
 
     if (couponCode && String(couponCode).trim()) {
+      /* Coupon sirf medal wale hisse par lagta hai, poore kit par
+         nahi. T-shirt mein asli lagat hai — 10% ka coupon ₹949 ke
+         kit par ₹95 kaat leta, jabki medal par wahi ₹35 hai.
+
+         Medal Only par ye wahi purana number hai, isliye aaj ke
+         kisi bhi coupon ka behaviour nahi badla. */
+      const couponBase = selection && !selection.isMedalOnly
+        ? selection.medalPart
+        : originalAmount;
+
       const result = await resolveDiscount({
         code:   couponCode,
         email,
-        amount: originalAmount,
+        amount: couponBase,
         eventSlug,
       });
 
@@ -210,13 +257,48 @@ const createOrder = async (req, res) => {
         return res.status(400).json({ success: false, message: result.message });
       }
 
-      discount      = result.discount;
+      discount      = Math.min(result.discount, Math.max(0, originalAmount - 1));
       appliedCoupon = result.couponCode;
       referrerId    = result.referrerId ? String(result.referrerId) : "";
       payable       = originalAmount - discount;
     }
 
-    const order = await razorpay.orders.create({
+    /* ── Size rok lo, order banane se PEHLE ──────────────────
+       Pehle rok, phir order. Ulta karte to do log aakhri size par
+       dono ka Razorpay order ban jaata aur dono paise de dete —
+       phir ek ko wapas karna padta. */
+    let heldSize = null;
+
+    if (selection && !selection.isMedalOnly && selection.tshirtSize) {
+      const h = await pkgs.holdSize({
+        eventId:   event._id,
+        packageId: selection.packageId,
+        label:     selection.tshirtSize,
+      });
+      if (!h.ok) {
+        return res.status(409).json({
+          success: false,
+          code:    "SIZE_OUT_OF_STOCK",
+          message: h.reason,
+        });
+      }
+      heldSize = selection.tshirtSize;
+    }
+
+    /* Yahan se aage kuch bhi toote to rok chhodni hai, warna wo size
+       20 minute tak bekaar block padi rahegi */
+    const unhold = async () => {
+      if (!heldSize) return;
+      await pkgs.releaseSize({
+        eventId:   event._id,
+        packageId: selection.packageId,
+        label:     heldSize,
+      }).catch(() => {});
+    };
+
+    let order;
+    try {
+    order = await razorpay.orders.create({
       // Razorpay poore paise (integer) maangta hai
       amount:   Math.round(payable * 100),
       currency: "INR",
@@ -238,8 +320,58 @@ const createOrder = async (req, res) => {
         category:  category  || "General",
         source:    source    || "",
         promo:     encodePromo({ couponCode: appliedCoupon, discount, referrerId }),
+
+        /* Sirf Razorpay ke dashboard mein aankh se dekhne ke liye.
+           Code ise KABHI nahi padhta — package aur size ka sach
+           OrderKit hai. Do jagah se sach uthana hi wo tareeka hai
+           jisse dono alag ho jaate hain.
+           (Notes ki hadd 15 hai; ye 14waan.) */
+        ...(selection && !selection.isMedalOnly
+          ? { kit: `${selection.packageId}${selection.tshirtSize ? "|" + selection.tshirtSize : ""}` }
+          : {}),
       },
     });
+    } catch (err) {
+      await unhold();
+      throw err;
+    }
+
+    /* ── Package ka parcha ──────────────────────────────────
+       Yahi wo file hai jise verify aur webhook DONO padhenge.
+       Isiliye webhook ki file chhune ki zaroorat nahi padti.
+
+       Ye na bane to banda kit ka paisa de dega aur size kahin darj
+       nahi hoga — isliye yahan fail hone par saaf mana karte hain.
+       Client success ke bina Razorpay ka modal kholta hi nahi, to
+       uska paisa nahi katega. */
+    if (selection && !selection.isMedalOnly) {
+      try {
+        await OrderKit.create({
+          orderId:      order.id,
+          event:        event._id,
+          eventSlug:    event.slug,
+          email:        String(email || "").toLowerCase().trim(),
+          packageId:    selection.packageId,
+          packageLabel: selection.label,
+          packageKind:  selection.kind,
+          tshirtSize:   selection.tshirtSize || "",
+          packagePrice: selection.price,
+          medalPart:    selection.medalPart,
+          discount,
+          payable,
+          couponCode:   appliedCoupon,
+          status:       heldSize ? "held" : "none",
+          heldAt:       heldSize ? new Date() : null,
+        });
+      } catch (err) {
+        console.error("❌ OrderKit save fail:", err.message);
+        await unhold();
+        return res.status(500).json({
+          success: false,
+          message: "Could not start the payment. Please try again.",
+        });
+      }
+    }
 
     /* ── Marketing attribution ──────────────────────────────────
        Client ne ek signed token bheja hai jo humne hi banaya tha.

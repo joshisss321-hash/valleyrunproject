@@ -66,6 +66,12 @@ router.get("/export/:eventSlug", protect, async (req, res) => {
       email:       r.user?.email    || "",
       phone:       r.user?.phone    || "",
       category:    r.category       || "",
+      /* Khali = Medal Only. Purani saari registrations khali hain
+         aur unka matlab yahi hai — isliye bharte waqt bhi "Medal
+         Only" likh dete hain, taaki sheet mein khaana khali na
+         dikhe aur koi samjhe ki data gum ho gaya. */
+      packageLabel: r.packageLabel || "Medal Only",
+      tshirtSize:   r.tshirtSize   || "",
       address1:    r.user?.address1 || "",
       address2:    r.user?.address2 || "",
       landmark:    r.user?.landmark || "",

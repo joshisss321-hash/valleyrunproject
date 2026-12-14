@@ -34,6 +34,7 @@
 const express = require("express");
 const Event = require("../models/Event");
 const { withPricing } = require("../utils/pricing");
+const { publicPackages } = require("../utils/eventPackages");
 
 const router = express.Router();
 
@@ -66,7 +67,24 @@ router.get("/:slug", async (req, res) => {
       return res.status(404).json({ success: false, message: "Event not found" });
     }
 
-    res.json({ success: true, event: withPricing(event) });
+    /* Packages alag se — `event.packages` mein andar ki ginti aur
+       band ki hui sizes bhi padi hain, wo bahar nahi jaani chahiye.
+       `publicPackages` sirf wahi bhejta hai jo dikhane layak hai.
+
+       Flag band ho ya event par kuch set na ho to ye khali list
+       hoti hai, aur frontend package wala hissa dikhata hi nahi —
+       yaani page aaj jaisa. */
+    let packages = [];
+    try {
+      packages = await publicPackages(event);
+    } catch (err) {
+      /* Packages na mile to event page phir bhi khulna chahiye.
+         Registration Medal Only par chalti rahegi — jo aaj ka
+         behaviour hai. */
+      console.error("⚠️ publicPackages fail:", err.message);
+    }
+
+    res.json({ success: true, event: withPricing(event), packages });
 
   } catch (err) {
     res.status(500).json({ success: false, message: "Server error" });
