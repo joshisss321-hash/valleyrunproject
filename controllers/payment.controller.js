@@ -596,6 +596,11 @@ const verifyPayment = async (req, res) => {
                   <span class="detail-label">Category</span>
                   <span class="detail-value">${safeCategory}</span>
                 </div>
+                ${registration?.tshirtSize ? `
+                <div class="detail-row">
+                  <span class="detail-label">T-Shirt Size</span>
+                  <span class="detail-value">${registration.tshirtSize}</span>
+                </div>` : ""}
                 <div class="detail-row">
                   <span class="detail-label">Run Dates</span>
                   <span class="detail-value">${event.dates}</span>
