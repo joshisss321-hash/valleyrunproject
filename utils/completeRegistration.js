@@ -3,6 +3,7 @@ const OrderKit = require("../models/OrderKit");
 const { applyKit } = require("./eventPackages");
 const { generateBib } = require("./bib");
 const { markCouponUsed, creditReferral } = require("./referral");
+const sendEmail = require("./sendEmail");
 
 /* ── Marketing attribution ──────────────────────────────────────
    Order banate waqt tay ho chuki thi aur OrderAttribution mein
@@ -197,6 +198,37 @@ const completeRegistration = async ({
       refereeEmail: user.email,
       refereeName:  user.name,
     });
+  }
+
+  /* ── Confirmation email ──────────────────────────────────
+     Yahan se isliye bhejte hain ki verify-payment aur webhook DONO
+     yahi function call karte hain. Pehle dono apni-apni copy se
+     bhejte the — do alag HTML, aur T-shirt ki line ek mein jud kar
+     doosri mein reh gayi thi.
+
+     Ab ek hi template, aur webhook ki file chhue bina uski email
+     bhi theek. Webhook apni purani email abhi bhi bhejne ki koshish
+     karta hai, par `sendEmail` ka duplicate guard use rok deta hai
+     (wahi guard Razorpay ke webhook retries se bhi bachata hai).
+
+     Sirf tab jab registration SACH MEIN ab bani ho — `existing`
+     wala raasta upar hi laut jaata hai, to dobara email nahi. */
+  try {
+    const { registrationConfirmed } = require("./emailTemplates/registrationConfirmed");
+    const mail = registrationConfirmed({
+      event,
+      name: user.name || "Runner",
+      paymentId,
+      registration,
+    });
+
+    /* Email ke liye registration rokna nahi hai — paisa aa chuka
+       hai aur entry ban chuki hai. Isliye await nahi, aur fail
+       hone par sirf shor. */
+    sendEmail({ to: user.email, subject: mail.subject, html: mail.html })
+      .catch((err) => console.error("❌ Confirmation email fail:", err.message));
+  } catch (err) {
+    console.error("❌ Confirmation email ban hi nahi payi:", err.message);
   }
 
   return { registration, created: true };

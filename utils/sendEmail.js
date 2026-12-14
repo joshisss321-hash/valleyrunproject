@@ -1,7 +1,52 @@
 const https = require("https");
 
-const sendEmail = async ({ to, subject, html }) => {
+/* ── Ek hi email do baar na jaaye ─────────────────────────
+ *
+ * Confirmation DO jagah se bhejti hai: verify-payment aur webhook.
+ * Dono aa jaayein to bande ko ek hi baat ki do email jaati thi. Aur
+ * Razorpay webhook ko tab tak retry karta hai jab tak 200 na mile.
+ *
+ * Yahan rokna isliye chuna gaya ki webhook ki file badalni nahi
+ * thi — wo bhi isi helper se guzarti hai.
+ *
+ * Sirf un subjects par jin par dobara bhejna hamesha galti hai.
+ * HAR email par ye lagana khatarnak hota: OTP ka subject har baar
+ * ek hi rehta hai, aur dobara maangne par wo ruk jaati — yaani
+ * log in hi na kar paate. Isliye list chhoti aur soch-samajh kar.
+ *
+ * `allowRepeat: true` bhejkar koi bhi call isse bach sakti hai.
+ */
+const ONCE_ONLY = [
+  /^Registration Confirmed/i,
+];
+
+const alreadySent = async ({ to, subject }) => {
+  if (!ONCE_ONLY.some((re) => re.test(subject || ""))) return false;
+
   try {
+    const EmailLog = require("../models/EmailLog");
+    const key = `${String(to).toLowerCase().trim()}|${subject}`;
+
+    /* Unique index hi asli rok hai. Pehle padhkar phir likhte to
+       dono calls ek saath khali dekhtin aur dono bhej detin. */
+    await EmailLog.create({ key, to, subject });
+    return false;                       // pehli baar — bhejo
+  } catch (err) {
+    if (err?.code === 11000) {
+      console.log(`↩️  Email pehle hi bhej di gayi, dobara nahi: ${to} — ${subject}`);
+      return true;
+    }
+    /* DB mein dikkat ho to email rokna nahi hai. Ek extra email
+       bura hai; koi email na jaana usse kahin zyada bura. */
+    console.error("⚠️ EmailLog likhne mein dikkat:", err.message);
+    return false;
+  }
+};
+
+const sendEmail = async ({ to, subject, html, allowRepeat = false }) => {
+  try {
+    if (!allowRepeat && (await alreadySent({ to, subject }))) return true;
+
     console.log("📧 Sending email to:", to);
 
     const payload = JSON.stringify({

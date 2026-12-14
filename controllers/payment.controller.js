@@ -536,134 +536,18 @@ const verifyPayment = async (req, res) => {
       bibNumber: registration?.bibNumber || "",
     });
 
-    /* Is event ka WhatsApp group — admin ne bhara ho tabhi email mein
-       button aayega. Link saaf karke, taaki toota/gandaa link na jaye. */
-    const groupLink = safeUrl(event.whatsappLink);
+    /* ── Confirmation email ─────────────────────────────────
+       Yahan se hatayi gayi hai. Pehle poora HTML yahan likha tha
+       aur uski ek doosri copy routes/webhook.js mein thi — do
+       jagah ek hi email, jo hamesha alag ho jaati thi. T-shirt
+       ki line ek mein judi aur doosri mein reh gayi, yahi uska
+       sabse taaza saboot hai.
 
-    // ✅ Email background mein
-    sendEmail({
-      to:      email,
-      subject: `Registration Confirmed – Valley Run ${event.title}`,
-      html: `
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta charset="UTF-8">
-          <style>
-            body{font-family:Arial,sans-serif;background:#f5f5f5;margin:0;padding:0}
-            .container{max-width:600px;margin:30px auto;background:white;border-radius:12px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.08)}
-            .header{background:linear-gradient(135deg,#dc2626,#b91c1c);padding:32px;text-align:center}
-            .header h1{color:white;margin:0;font-size:24px}
-            .header p{color:rgba(255,255,255,0.85);margin:8px 0 0;font-size:14px}
-            .body{padding:32px}
-            .greeting{font-size:17px;font-weight:bold;color:#111;margin-bottom:12px}
-            .message{color:#555;line-height:1.7;font-size:14px;margin-bottom:24px}
-            .details-box{background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;padding:20px;margin-bottom:24px}
-            .details-box h3{font-size:12px;color:#888;text-transform:uppercase;letter-spacing:1px;margin:0 0 14px}
-            .detail-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f0f0;font-size:14px}
-            .detail-row:last-child{border-bottom:none}
-            .detail-label{color:#888}
-            .detail-value{color:#111;font-weight:600;text-align:right}
-            .steps h3{font-size:15px;font-weight:bold;color:#111;margin-bottom:14px}
-            .step{display:flex;align-items:flex-start;gap:12px;margin-bottom:14px}
-            .step-num{background:#dc2626;color:white;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:bold;flex-shrink:0;margin-top:2px}
-            .step-text{color:#555;font-size:14px;line-height:1.6}
-            .step-text strong{color:#111}
-            .footer{background:#f9fafb;padding:20px 32px;text-align:center;border-top:1px solid #e5e7eb}
-            .footer p{color:#888;font-size:12px;margin:4px 0}
-            .footer a{color:#dc2626;text-decoration:none}
-          </style>
-        </head>
-        <body>
-          <div class="container">
-            <div class="header">
-              <h1>🏅 Registration Confirmed!</h1>
-              <p>You are officially in. Now go train!</p>
-            </div>
-            <div class="body">
-              <div class="greeting">Hello ${name},</div>
-              <p class="message">
-                Thank you for registering for <strong>Valley Run – ${event.title}</strong>.
-                Your registration is confirmed. Here are your details:
-              </p>
-              <div class="details-box">
-                <h3>Registration Details</h3>
-                <div class="detail-row">
-                  <span class="detail-label">Event</span>
-                  <span class="detail-value">${event.title}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Category</span>
-                  <span class="detail-value">${safeCategory}</span>
-                </div>
-                ${registration?.tshirtSize ? `
-                <div class="detail-row">
-                  <span class="detail-label">T-Shirt Size</span>
-                  <span class="detail-value">${registration.tshirtSize}</span>
-                </div>` : ""}
-                <div class="detail-row">
-                  <span class="detail-label">Run Dates</span>
-                  <span class="detail-value">${event.dates}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Payment ID</span>
-                  <span class="detail-value">${razorpay_payment_id}</span>
-                </div>
-                <div class="detail-row">
-                  <span class="detail-label">Status</span>
-                  <span class="detail-value" style="color:#16a34a">✅ Confirmed</span>
-                </div>
-              </div>
-              <div class="steps">
-                <h3>How It Works</h3>
-                <div class="step">
-                  <div class="step-num">1</div>
-                  <div class="step-text"><strong>Run anywhere</strong> — park, road, treadmill. Complete ${safeCategory}.</div>
-                </div>
-                <div class="step">
-                  <div class="step-num">2</div>
-                  <div class="step-text"><strong>Screenshot</strong> your GPS app (Strava, Nike Run Club, Garmin, Google Fit).</div>
-                </div>
-                <div class="step">
-                  <div class="step-num">3</div>
-                  <div class="step-text"><strong>Submit your activity</strong> — once registration closes, the Submit Activity option opens up. Go to <a href="https://www.valleyrun.in" style="color:#dc2626">www.valleyrun.in</a> and submit directly from the event page, or log in to your profile at <a href="https://valleyrun.in/profile" style="color:#dc2626">valleyrun.in/profile</a> and submit from your event card. Either way, add your distance, finish time and screenshot.</div>
-                </div>
-                <div class="step">
-                  <div class="step-num">4</div>
-                  <div class="step-text"><strong>Get your medal</strong> — after verification it ships free anywhere in India. Your tracking ID and courier appear in the same profile under "Medal Tracking".</div>
-                </div>
-              </div>
-              ${groupLink ? `
-              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:20px;margin:24px 0;text-align:center">
-                <p style="margin:0 0 6px;font-size:15px;font-weight:bold;color:#166534">
-                  Join the ${event.title} WhatsApp group
-                </p>
-                <p style="margin:0 0 14px;font-size:13px;color:#15803d;line-height:1.5">
-                  Event updates, reminders and help — all in one place with the other runners.
-                </p>
-                <a href="${groupLink}"
-                   style="display:inline-block;background:#16a34a;color:#ffffff;text-decoration:none;
-                          padding:12px 28px;border-radius:999px;font-weight:bold;font-size:14px">
-                  Join Group
-                </a>
-              </div>` : ""}
-
-              <p class="message">
-                We are excited to have you in the Valley Run community! 💪<br><br>
-                <strong>Best regards,<br>Team Valley Run</strong>
-              </p>
-            </div>
-            <div class="footer">
-              <p><strong>Valley Run Official</strong></p>
-              <p><a href="https://valleyrun.in">www.valleyrun.in</a></p>
-              <p>📞 8171794766 | 7060148183</p>
-              <p><a href="mailto:valleyrun.official@gmail.com">valleyrun.official@gmail.com</a></p>
-            </div>
-          </div>
-        </body>
-        </html>
-      `,
-    }).catch(err => console.error("❌ Email failed:", err.message));
+       Ab `completeRegistration` bhejta hai (utils/emailTemplates/
+       registrationConfirmed.js se), jise verify-payment aur
+       webhook DONO call karte hain. Isliye package aur size ki
+       jaankari dono raaston par ek jaisi jaati hai, aur webhook
+       ki file chhuni nahi padti.                                */
 
   } catch (err) {
     console.error("Verify Payment Error:", err);
