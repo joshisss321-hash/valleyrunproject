@@ -30,7 +30,10 @@ const MEDAL_ONLY = "medal-only";
 
    Flag off = site bilkul aaj jaisi. */
 const kitEnabled = () =>
-  String(process.env.EVENT_TSHIRT_PACKAGE_ENABLED || "").toLowerCase() === "true";
+  /* trim isliye: Render ke box mein galti se space lag jaana aam hai,
+     aur phir ghanton samajh nahi aata ki feature chalu kyun nahi hua.
+     Sirf "true" hi chalu karta hai — "1", "yes", "on" kuch nahi. */
+  String(process.env.EVENT_TSHIRT_PACKAGE_ENABLED || "").trim().toLowerCase() === "true";
 
 /* ── Event ke saare packages, ek list mein ──────────────────
    Medal Only hamesha pehla, kyunki wahi default hai aur wahi aaj

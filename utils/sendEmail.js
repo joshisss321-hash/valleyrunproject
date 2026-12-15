@@ -20,32 +20,66 @@ const ONCE_ONLY = [
   /^Registration Confirmed/i,
 ];
 
-const alreadySent = async ({ to, subject }) => {
-  if (!ONCE_ONLY.some((re) => re.test(subject || ""))) return false;
+const keyFor = ({ to, subject }) =>
+  `${String(to).toLowerCase().trim()}|${subject}`;
+
+/* Jagah pakad lo.
+ *
+ * true  = tumhari baari, bhejo
+ * false = koi pehle hi bhej chuka, chup-chaap hat jao
+ *
+ * Isko ALAG se export isliye kiya hai ki kabhi-kabhi jagah pakadna
+ * aur email bhejna do alag kaam hone chahiye.
+ *
+ * Asli wajah: `completeRegistration` email ko await nahi karta
+ * (payment ko email ke liye rokna theek nahi). Par webhook uske
+ * turant baad apni purani email bhejta hai. Dono `create` ek saath
+ * daudte the aur koi bhi jeet sakta tha — jeet webhook ki hui to
+ * bande ko bina T-shirt size wali purani email jaati thi.
+ *
+ * Ab completeRegistration pehle jagah PAKADTA hai (await karke,
+ * jo milliseconds ka kaam hai) aur bhejta baad mein hai. Isliye
+ * webhook ki email pakke taur par ruk jaati hai. */
+const claimOnce = async ({ to, subject }) => {
+  if (!ONCE_ONLY.some((re) => re.test(subject || ""))) return true;
 
   try {
     const EmailLog = require("../models/EmailLog");
-    const key = `${String(to).toLowerCase().trim()}|${subject}`;
-
     /* Unique index hi asli rok hai. Pehle padhkar phir likhte to
        dono calls ek saath khali dekhtin aur dono bhej detin. */
-    await EmailLog.create({ key, to, subject });
-    return false;                       // pehli baar — bhejo
+    await EmailLog.create({ key: keyFor({ to, subject }), to, subject });
+    return true;                        // pehli baar — bhejo
   } catch (err) {
     if (err?.code === 11000) {
       console.log(`↩️  Email pehle hi bhej di gayi, dobara nahi: ${to} — ${subject}`);
-      return true;
+      return false;
     }
     /* DB mein dikkat ho to email rokna nahi hai. Ek extra email
        bura hai; koi email na jaana usse kahin zyada bura. */
     console.error("⚠️ EmailLog likhne mein dikkat:", err.message);
-    return false;
+    return true;
   }
+};
+
+/* Jagah chhod do — bhejne mein fail ho gaya to.
+ *
+ * Iske bina Brevo ke mana karne par wo email hamesha ke liye mar
+ * jaati: row padi rehti aur koi dobara koshish nahi kar pata.
+ * Pehle do alag koshishein hoti thin (verify ki aur webhook ki);
+ * ab ek hai, isliye uska fail hona bhool nahi jaana chahiye. */
+const releaseClaim = async ({ to, subject }) => {
+  if (!ONCE_ONLY.some((re) => re.test(subject || ""))) return;
+  try {
+    const EmailLog = require("../models/EmailLog");
+    await EmailLog.deleteOne({ key: keyFor({ to, subject }) });
+  } catch { /* yahan fail hona sirf itna matlab rakhta hai ki retry nahi hoga */ }
 };
 
 const sendEmail = async ({ to, subject, html, allowRepeat = false }) => {
   try {
-    if (!allowRepeat && (await alreadySent({ to, subject }))) return true;
+    /* allowRepeat = jagah pehle hi pakdi ja chuki hai (ya ye aisi
+       email hai jo dobara jaani hi chahiye) */
+    if (!allowRepeat && !(await claimOnce({ to, subject }))) return true;
 
     console.log("📧 Sending email to:", to);
 
@@ -121,11 +155,19 @@ const sendEmail = async ({ to, subject, html, allowRepeat = false }) => {
        true/false deta hai, par uska jawab phenk diya jaata tha.
        Isliye Brevo email reject bhi kar de to poore app ko lagta tha
        "bhej di gayi": OTP na aata, par log kehta "sent". */
+    /* Nahi gayi to jagah chhod do, taaki agli koshish (webhook ka
+       retry) sach mein bhej sake */
+    if (!ok) await releaseClaim({ to, subject });
+
     return ok;
   } catch (err) {
     console.error("❌ Email error:", err.message);
+    await releaseClaim({ to, subject }).catch(() => {});
     return false;
   }
 };
+
+sendEmail.claimOnce    = claimOnce;
+sendEmail.releaseClaim = releaseClaim;
 
 module.exports = sendEmail;

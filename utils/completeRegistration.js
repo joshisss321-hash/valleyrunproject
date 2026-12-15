@@ -70,10 +70,65 @@ const completeRegistration = async ({
   discountAmount = 0,
   referrerId    = null,
 }) => {
+  /* ── Confirmation email ki jagah SABSE PEHLE pakdo ──────
+     Ye line sabse upar kyun hai, iski ek pakki wajah hai.
+
+     Webhook `completeRegistration` ke turant baad apni purani
+     email bhejta hai (uski file badli nahi ja sakti). Pehle hum
+     jagah neeche, registration banane ke BAAD pakadte the — aur
+     ek jhiri khuli reh jaati thi:
+
+       verify  : registration bana di, abhi jagah nahi pakdi
+       webhook : "pehle se hai" dekh kar turant laut gaya
+       webhook : apni PURANI email bhej di — bina T-shirt size ke
+
+     Baar-baar chalane par yahi pakda gaya. Ab jo bhi is function
+     mein pehle ghusta hai wahi jagah pakad leta hai, chahe aage
+     uska raasta koi bhi ho — isliye webhook ki email pakke taur
+     par ruk jaati hai.
+
+     Jisne jagah pakdi wahi bhejne ka zimmedaar hai. Doosra chup
+     rehta hai. */
+  const mailSubject = `Registration Confirmed – Valley Run ${event?.title || ""}`;
+  const iSend = await sendEmail.claimOnce({ to: user.email, subject: mailSubject });
+
+  /* Jisne jagah pakdi par bhej na paya (registration hi nahi
+     bani) — usse jagah chhodni hogi, warna wo email hamesha ke
+     liye mar jaati hai. */
+  const giveUp = async () => {
+    if (iSend) await sendEmail.releaseClaim({ to: user.email, subject: mailSubject })
+      .catch(() => {});
+  };
+
+  const mailOut = (reg) => {
+    if (!iSend || !reg) return;
+    try {
+      const { registrationConfirmed } = require("./emailTemplates/registrationConfirmed");
+      const mail = registrationConfirmed({
+        event, name: user.name || "Runner", paymentId, registration: reg,
+      });
+      /* Jagah upar pakdi ja chuki hai, isliye allowRepeat. Bhejna
+         background mein — Brevo tak jaane mein 30 second lag sakte
+         hain aur payment ko utni der rokna theek nahi. */
+      sendEmail({
+        to: user.email, subject: mail.subject, html: mail.html, allowRepeat: true,
+      }).catch((err) => console.error("❌ Confirmation email fail:", err.message));
+    } catch (err) {
+      console.error("❌ Confirmation email ban hi nahi payi:", err.message);
+      giveUp();
+    }
+  };
+
   // Pehle se hai? Kuch mat karo.
   const existing = await Registration.findOne({ user: user._id, event: event._id });
   if (existing) {
     console.log("⚠️ Already registered:", user.email, event.slug);
+    /* Jagah humne pakdi hai to bhejna bhi humein hi hai — doosra
+       path ab bhej nahi sakta. (Ye tabhi hota hai jab registration
+       abhi-abhi doosre raaste ne banayi ho; purani duplicate
+       registration par jagah pehle hi li ja chuki hoti hai, to
+       iSend false hota hai aur kuch nahi jaata.) */
+    mailOut(existing);
     return { registration: existing, created: false };
   }
 
@@ -131,8 +186,12 @@ const completeRegistration = async ({
     if (err.code === 11000) {
       const race = await Registration.findOne({ user: user._id, event: event._id });
       console.log("⚠️ Race avoided, registration already exists:", user.email);
+      /* Banayi doosre ne, par jagah shayad humne pakdi thi —
+         to email bhi humein hi bhejni hai */
+      mailOut(race);
       return { registration: race, created: false };
     }
+    await giveUp();          // registration bani hi nahi — jagah chhod do
     throw err;
   }
 
@@ -200,36 +259,10 @@ const completeRegistration = async ({
     });
   }
 
-  /* ── Confirmation email ──────────────────────────────────
-     Yahan se isliye bhejte hain ki verify-payment aur webhook DONO
-     yahi function call karte hain. Pehle dono apni-apni copy se
-     bhejte the — do alag HTML, aur T-shirt ki line ek mein jud kar
-     doosri mein reh gayi thi.
-
-     Ab ek hi template, aur webhook ki file chhue bina uski email
-     bhi theek. Webhook apni purani email abhi bhi bhejne ki koshish
-     karta hai, par `sendEmail` ka duplicate guard use rok deta hai
-     (wahi guard Razorpay ke webhook retries se bhi bachata hai).
-
-     Sirf tab jab registration SACH MEIN ab bani ho — `existing`
-     wala raasta upar hi laut jaata hai, to dobara email nahi. */
-  try {
-    const { registrationConfirmed } = require("./emailTemplates/registrationConfirmed");
-    const mail = registrationConfirmed({
-      event,
-      name: user.name || "Runner",
-      paymentId,
-      registration,
-    });
-
-    /* Email ke liye registration rokna nahi hai — paisa aa chuka
-       hai aur entry ban chuki hai. Isliye await nahi, aur fail
-       hone par sirf shor. */
-    sendEmail({ to: user.email, subject: mail.subject, html: mail.html })
-      .catch((err) => console.error("❌ Confirmation email fail:", err.message));
-  } catch (err) {
-    console.error("❌ Confirmation email ban hi nahi payi:", err.message);
-  }
+  /* Confirmation email — upar banaye gaye `mailOut` se. Wo khud
+     dekh leta hai ki jagah humne pakdi thi ya nahi, isliye yahan
+     dobara koi jaanch nahi chahiye. */
+  mailOut(registration);
 
   return { registration, created: true };
 };
