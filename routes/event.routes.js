@@ -49,7 +49,26 @@ router.get("/", async (req, res) => {
 
     /* `price` par abhi wala daam — early bird khatam ho gaya to nayi keemat.
        Isse har page apne aap sahi daam dikhata hai, alag se hisaab nahi. */
-    res.json({ success: true, events: events.map(withPricing) });
+    const rows = events.map(withPricing);
+
+    /* Homepage ke card par dono package dikhane hote hain, isliye
+       packages yahan bhi. Har event ke liye ek alag call karna padta
+       to homepage par 6-8 extra request chali jaatin.
+
+       Flag band ho ya event par kit na ho to ye khali array hai aur
+       card bilkul aaj jaisa dikhta hai. Kisi ek event par dikkat aaye
+       to sirf uske packages khali jaate hain — poori list nahi
+       girti, kyunki homepage sabse zyada khulne wala page hai. */
+    for (const ev of rows) {
+      try {
+        ev.packages = await publicPackages(ev);
+      } catch (err) {
+        console.error(`⚠️ publicPackages fail (${ev.slug}):`, err.message);
+        ev.packages = [];
+      }
+    }
+
+    res.json({ success: true, events: rows });
 
   } catch (err) {
     res.status(500).json({ success: false, message: "Failed to load events" });

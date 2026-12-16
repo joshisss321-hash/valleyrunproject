@@ -232,6 +232,7 @@ router.get("/", protectUser, async (req, res) => {
         /* Khali = Medal Only, jaisa aaj tak har registration hai.
            Frontend isi par dekh kar T-shirt wali line dikhata hai. */
         packageLabel:   reg.packageLabel || "",
+        tshirtDesign:   reg.tshirtDesign || "",
         tshirtSize:     reg.tshirtSize   || "",
 
         event: {

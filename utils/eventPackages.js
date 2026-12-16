@@ -78,6 +78,48 @@ const listPackages = (event) => {
   return out.sort((a, b) => a.sortOrder - b.sortOrder);
 };
 
+/* ── Package ke saare designs ─────────────────────────────
+   Pehla design `product` se banta hai aur uski id KHALI rehti hai.
+   Uske stock rows mein bhi designId khali hai, isliye dono apne aap
+   jud jaate hain — koi migration nahi.
+
+   `onlyLive` = sirf wahi jo bik sakte hain (active + kam se kam ek
+   photo). Admin ko sab dikhane hote hain, isliye wahan false. */
+const designsFor = (cfg, onlyLive = true) => {
+  if (!cfg) return [];
+
+  const out = [];
+  const prod = cfg.product || {};
+  const prodImages = (prod.images || []).filter((i) => i.url);
+
+  /* Design 1 — hamesha pehla, aur uski id khali */
+  if (!onlyLive || prodImages.length) {
+    out.push({
+      id: "",
+      name: prod.title || cfg.label || "Event T-Shirt",
+      description: prod.description || "",
+      images: prodImages,
+      isActive: true,
+      sortOrder: -1,
+    });
+  }
+
+  for (const d of cfg.designs || []) {
+    const imgs = (d.images || []).filter((i) => i.url);
+    if (onlyLive && (!d.isActive || !imgs.length)) continue;
+    out.push({
+      id: d.id,
+      name: d.name || d.id,
+      description: d.description || "",
+      images: imgs,
+      isActive: !!d.isActive,
+      sortOrder: Number(d.sortOrder) || 0,
+    });
+  }
+
+  return out.sort((a, b) => a.sortOrder - b.sortOrder);
+};
+
 /* ── Ek package ka config (raw, Event ke andar se) ───────── */
 const findPackage = (event, packageId) => {
   if (!packageId || packageId === MEDAL_ONLY) return null;
@@ -87,8 +129,8 @@ const findPackage = (event, packageId) => {
 /* ── Sizes, ginti ke saath ────────────────────────────────
    `available` = stock − reserved. Admin ne size band ki ho to
    available 0 hi maana jaata hai. */
-const sizesFor = async (eventId, packageId) => {
-  const rows = await KitSize.find({ event: eventId, packageId })
+const sizesFor = async (eventId, packageId, designId = "") => {
+  const rows = await KitSize.find({ event: eventId, packageId, designId: designId || "" })
     .sort({ sortOrder: 1, label: 1 })
     .lean();
 
@@ -114,20 +156,33 @@ const publicPackages = async (event) => {
     const row = { ...p };
 
     if (p.requiresSize) {
-      const sizes = await sizesFor(event._id, p.id);
-      row.sizes = sizes.map((s) => ({
-        label:   s.label,
-        inStock: s.inStock,
-        left:    s.available > 0 && s.available <= 5 ? s.available : null,
-      }));
+      const cfg = findPackage(event, p.id);
 
-      /* Koi size bachi hi nahi, ya ek bhi photo nahi lagi —
-         to package khareeda nahi ja sakta. Aadha-adhoora package
-         dikhana aur checkout par mana karna sabse bura hota. */
-      const anySize  = row.sizes.some((s) => s.inStock);
-      const anyImage = (p.product?.images || []).some((i) => i.url);
-      row.buyable    = anySize && anyImage;
-      row.notReady   = !anyImage;
+      /* Har design ki apni sizes — 20 black M aur 15 gold M alag
+         kapde hain, ek ginti mein nahi aa sakte. */
+      const designs = [];
+      for (const d of designsFor(cfg, true)) {
+        const sizes = await sizesFor(event._id, p.id, d.id);
+        const rows = sizes.map((s) => ({
+          label:   s.label,
+          inStock: s.inStock,
+          left:    s.available > 0 && s.available <= 5 ? s.available : null,
+        }));
+        /* Jis design ki ek bhi size nahi bachi, wo chunne layak
+           nahi — use dikhana aur phir mana karna sabse bura hota */
+        if (!rows.some((x) => x.inStock)) continue;
+        designs.push({ ...d, sizes: rows });
+      }
+
+      row.designs = designs;
+
+      /* `sizes` abhi bhi pehle design ki — purane frontend aur
+         purane link isi par chalte hain, to ise todna nahi hai */
+      row.sizes = designs[0]?.sizes || [];
+
+      const anyImage = designsFor(cfg, false).some((d) => d.images.length);
+      row.buyable  = designs.length > 0;
+      row.notReady = !anyImage;
     } else {
       row.buyable = true;
     }
@@ -145,7 +200,7 @@ const publicPackages = async (event) => {
 
    Lautata hai: { ok, package, price, medalPart, requiresSize } ya
    { ok: false, code, message }. */
-const resolveSelection = async ({ event, packageId, tshirtSize }) => {
+const resolveSelection = async ({ event, packageId, tshirtSize, designId }) => {
   /* Kuch chuna hi nahi, ya Medal Only — purana raasta, bina kisi
      nayi shart ke */
   if (!packageId || packageId === MEDAL_ONLY) {
@@ -191,12 +246,27 @@ const resolveSelection = async ({ event, packageId, tshirtSize }) => {
 
   /* Photo hi nahi lagi to bechna nahi hai — banda kya khareed raha
      hai use pata hi nahi chalega */
-  const anyImage = (cfg.product?.images || []).some((i) => i.url);
-  if (!anyImage) {
-    console.warn(`⚠️ Package ${packageId} (${event.slug}) par ek bhi photo nahi — checkout roka`);
+  const liveDesigns = designsFor(cfg, true);
+  if (!liveDesigns.length) {
+    console.warn(`⚠️ Package ${packageId} (${event.slug}) par ek bhi design taiyaar nahi — checkout roka`);
     return {
       ok: false, code: "PACKAGE_NOT_READY",
       message: "That package is not available right now.",
+    };
+  }
+
+  /* ── Design ──
+     Kuch na chuna gaya ho to pehla. Purane link (jinme design hai
+     hi nahi) isi se chalte rehte hain. */
+  const wantDesign = designId === undefined || designId === null
+    ? liveDesigns[0].id
+    : String(designId).trim();
+
+  const design = liveDesigns.find((d) => d.id === wantDesign);
+  if (!design) {
+    return {
+      ok: false, code: "DESIGN_UNAVAILABLE",
+      message: "That T-shirt design is not available. Please pick another one.",
     };
   }
 
@@ -210,7 +280,9 @@ const resolveSelection = async ({ event, packageId, tshirtSize }) => {
       };
     }
 
-    const row = await KitSize.findOne({ event: event._id, packageId, label: size }).lean();
+    const row = await KitSize.findOne({
+      event: event._id, packageId, designId: design.id, label: size,
+    }).lean();
     if (!row || row.isActive === false) {
       return {
         ok: false, code: "SIZE_UNAVAILABLE",
@@ -244,6 +316,8 @@ const resolveSelection = async ({ event, packageId, tshirtSize }) => {
     medalPart,
     requiresSize: !!cfg.requiresSize,
     tshirtSize: size,
+    designId:   design.id,
+    designName: design.name,
   };
 };
 
@@ -251,11 +325,12 @@ const resolveSelection = async ({ event, packageId, tshirtSize }) => {
    Ek hi atomic update: shart ke saath `reserved` badhao. Mongo ek
    document par ek hi update chalata hai, isliye do log ek saath
    aakhri size maangein to ek hi jeetega. */
-const holdSize = async ({ eventId, packageId, label }) => {
+const holdSize = async ({ eventId, packageId, label, designId = "" }) => {
   const row = await KitSize.findOneAndUpdate(
     {
       event: eventId,
       packageId,
+      designId: designId || "",
       label,
       isActive: true,
       $expr: { $gte: [{ $subtract: ["$stock", { $ifNull: ["$reserved", 0] }] }, 1] },
@@ -270,9 +345,9 @@ const holdSize = async ({ eventId, packageId, label }) => {
 
 /* ── Rok chhod do ─────────────────────────────────────────
    0 se neeche kabhi nahi — $max se roka hua hai. */
-const releaseSize = async ({ eventId, packageId, label }) => {
+const releaseSize = async ({ eventId, packageId, label, designId = "" }) => {
   await KitSize.findOneAndUpdate(
-    { event: eventId, packageId, label },
+    { event: eventId, packageId, designId: designId || "", label },
     [{ $set: { reserved: { $max: [0, { $subtract: [{ $ifNull: ["$reserved", 0] }, 1] }] } } }]
   );
 };
@@ -291,7 +366,8 @@ const applyKit = async (orderId) => {
 
   if (kit.tshirtSize) {
     await KitSize.findOneAndUpdate(
-      { event: kit.event, packageId: kit.packageId, label: kit.tshirtSize, stock: { $gte: 1 } },
+      { event: kit.event, packageId: kit.packageId, designId: kit.designId || "",
+        label: kit.tshirtSize, stock: { $gte: 1 } },
       [{
         $set: {
           stock:     { $subtract: ["$stock", 1] },
@@ -319,8 +395,10 @@ const sweepHolds = async () => {
     );
     if (!taken) continue;             // koi aur pehle le gaya
     if (kit.tshirtSize) {
-      await releaseSize({ eventId: kit.event, packageId: kit.packageId, label: kit.tshirtSize })
-        .catch(() => {});
+      await releaseSize({
+        eventId: kit.event, packageId: kit.packageId,
+        designId: kit.designId || "", label: kit.tshirtSize,
+      }).catch(() => {});
     }
   }
 
@@ -334,6 +412,7 @@ module.exports = {
   listPackages,
   publicPackages,
   findPackage,
+  designsFor,
   sizesFor,
   resolveSelection,
   holdSize,

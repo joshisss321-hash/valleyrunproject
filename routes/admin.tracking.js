@@ -86,6 +86,7 @@ const matchRows = async (eventSlug, rows) => {
       name:           reg.user?.name  || "",
       email:          reg.user?.email || "",
       packageLabel:   reg.packageLabel || "Medal Only",
+      tshirtDesign:   reg.tshirtDesign || "",
       tshirtSize:     reg.tshirtSize   || "",
       phone,
       bibNumber:      reg.bibNumber || "",

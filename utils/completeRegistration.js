@@ -171,7 +171,8 @@ const completeRegistration = async ({
       ...(kit ? {
         packageId:    kit.packageId,
         packageLabel: kit.packageLabel,
-        tshirtSize:   kit.tshirtSize || "",
+        tshirtSize:   kit.tshirtSize  || "",
+        tshirtDesign: kit.designName  || "",
       } : {}),
       status:      "paid",
       medalStatus: "pending",

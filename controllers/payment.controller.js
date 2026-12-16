@@ -189,6 +189,10 @@ const createOrder = async (req, res) => {
         event,
         packageId:  req.body.packageId,
         tshirtSize: req.body.tshirtSize,
+        /* Na bheja gaya ho to undefined hi jaane do — resolveSelection
+           tab pehla design chun leta hai. Khali string "" ek ASLI
+           design ki id hai (pehla wala), isliye dono alag hain. */
+        designId:   req.body.designId,
       });
 
       if (!selection.ok) {
@@ -273,6 +277,7 @@ const createOrder = async (req, res) => {
       const h = await pkgs.holdSize({
         eventId:   event._id,
         packageId: selection.packageId,
+        designId:  selection.designId,
         label:     selection.tshirtSize,
       });
       if (!h.ok) {
@@ -292,6 +297,7 @@ const createOrder = async (req, res) => {
       await pkgs.releaseSize({
         eventId:   event._id,
         packageId: selection.packageId,
+        designId:  selection.designId,
         label:     heldSize,
       }).catch(() => {});
     };
@@ -327,7 +333,7 @@ const createOrder = async (req, res) => {
            jisse dono alag ho jaate hain.
            (Notes ki hadd 15 hai; ye 14waan.) */
         ...(selection && !selection.isMedalOnly
-          ? { kit: `${selection.packageId}${selection.tshirtSize ? "|" + selection.tshirtSize : ""}` }
+          ? { kit: [selection.packageId, selection.designId || "-", selection.tshirtSize || "-"].join("|") }
           : {}),
       },
     });
@@ -354,7 +360,9 @@ const createOrder = async (req, res) => {
           packageId:    selection.packageId,
           packageLabel: selection.label,
           packageKind:  selection.kind,
-          tshirtSize:   selection.tshirtSize || "",
+          designId:     selection.designId   || "",
+          designName:   selection.designName || "",
+          tshirtSize:   selection.tshirtSize || "",   
           packagePrice: selection.price,
           medalPart:    selection.medalPart,
           discount,

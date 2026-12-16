@@ -6,7 +6,7 @@ const Event    = require("../models/Event");
 const KitSize  = require("../models/KitSize");
 const OrderKit = require("../models/OrderKit");
 const Registration = require("../models/Registration");
-const { listPackages, sizesFor, sweepHolds, kitEnabled } = require("../utils/eventPackages");
+const { listPackages, sizesFor, designsFor, sweepHolds, kitEnabled } = require("../utils/eventPackages");
 
 /* Event ke packages ka admin hissa.
  *
@@ -40,19 +40,26 @@ router.get("/:eventId", async (req, res) => {
     /* listPackages flag band hone par extra packages chhupa deta
        hai — par admin ko to dikhne hi chahiye, warna wo bharega
        kaise. Isliye yahan seedha raw config. */
-    const packages = [];
-    for (const p of event.packages || []) {
-      const sizes = await KitSize.find({ event: event._id, packageId: p.id })
-        .sort({ sortOrder: 1, label: 1 }).lean();
+    /* Purana unique index hata do.
+     *
+     * Pehle index {event, packageId, label} par tha — ek hi design
+     * ke zamane ka. Do design hone par dono ka "M" ek hi key banta
+     * hai aur doosra design save hi nahi hota.
+     *
+     * Mongoose naya index bana to deta hai par purana HATAATA NAHI.
+     * `syncIndexes()` wahi karta hai. Ye idempotent hai — pehli baar
+     * ke baad kuch nahi karta — aur admin ke kholne par chalta hai,
+     * yaani kisi runner ke raaste mein nahi aata. */
+    try {
+      await KitSize.syncIndexes();
+    } catch (err) {
+      console.error("⚠️ KitSize index sync fail:", err.message);
+    }
 
-      const sold = await Registration.countDocuments({
-        event: event._id, packageId: p.id, status: "paid",
-      });
-
-      packages.push({
-        ...p,
-        sold,
-        sizes: sizes.map((s) => ({
+    const sizeRows = async (pkgId, designId) =>
+      (await KitSize.find({ event: event._id, packageId: pkgId, designId: designId || "" })
+        .sort({ sortOrder: 1, label: 1 }).lean())
+        .map((s) => ({
           label:     s.label,
           isActive:  s.isActive !== false,
           stock:     s.stock || 0,
@@ -60,7 +67,28 @@ router.get("/:eventId", async (req, res) => {
           available: Math.max(0, (s.stock || 0) - (s.reserved || 0)),
           soldCount: s.soldCount || 0,
           sortOrder: s.sortOrder || 0,
-        })),
+        }));
+
+    const packages = [];
+    for (const p of event.packages || []) {
+      const sold = await Registration.countDocuments({
+        event: event._id, packageId: p.id, status: "paid",
+      });
+
+      /* Admin ko sab designs dikhne chahiye — band kiye hue aur
+         bina photo wale bhi, warna wo unhe theek kaise karega */
+      const designs = [];
+      for (const d of designsFor(p, false)) {
+        designs.push({ ...d, sizes: await sizeRows(p.id, d.id) });
+      }
+
+      packages.push({
+        ...p,
+        sold,
+        designs,
+        /* `sizes` pehle design ki — purana admin page isi par chalta
+           tha, to ise todna nahi hai */
+        sizes: designs.find((d) => d.id === "")?.sizes || [],
       });
     }
 
@@ -90,11 +118,24 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
     const { eventId, packageId } = req.params;
     const rows = Array.isArray(req.body.sizes) ? req.body.sizes : [];
 
+    /* Kaunse design ka stock. Khali = pehla design (jo `product`
+       mein hai). Purane calls jo designId bhejte hi nahi, wo apne
+       aap pehle design par chalte rehte hain. */
+    const designId = String(req.body.designId || "");
+
     const event = await Event.findById(eventId).lean();
     if (!event) return res.status(404).json({ success: false, message: "Event not found" });
 
     const cfg = (event.packages || []).find((p) => p.id === packageId);
     if (!cfg) return res.status(404).json({ success: false, message: "Package not found" });
+
+    if (designId && !(cfg.designs || []).some((d) => d.id === designId)) {
+      return res.status(404).json({ success: false, message: "Design not found" });
+    }
+
+    /* Index purana ho to doosre design ka stock save hi nahi hoga */
+    try { await KitSize.syncIndexes(); }
+    catch (err) { console.error("⚠️ KitSize index sync fail:", err.message); }
 
     await sweepHolds().catch(() => {});
 
@@ -109,7 +150,7 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
 
       const stock = Math.max(0, Math.floor(Number(r.stock) || 0));
 
-      const existing = await KitSize.findOne({ event: eventId, packageId, label }).lean();
+      const existing = await KitSize.findOne({ event: eventId, packageId, designId, label }).lean();
       const heldNow  = existing?.reserved || 0;
 
       if (stock < heldNow) {
@@ -121,7 +162,7 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
       }
 
       await KitSize.findOneAndUpdate(
-        { event: eventId, packageId, label },
+        { event: eventId, packageId, designId, label },
         {
           $set: {
             isActive:  r.isActive !== false,
@@ -138,7 +179,7 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
        uspar na stock bacha ho na koi rok. Warna chup-chaap bikne
        wali size gayab ho jaati. */
     const keep = [...seen];
-    const extras = await KitSize.find({ event: eventId, packageId, label: { $nin: keep } }).lean();
+    const extras = await KitSize.find({ event: eventId, packageId, designId, label: { $nin: keep } }).lean();
     for (const e of extras) {
       if ((e.reserved || 0) > 0 || (e.soldCount || 0) > 0) {
         problems.push(
@@ -150,7 +191,7 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
       await KitSize.deleteOne({ _id: e._id });
     }
 
-    const sizes = await sizesFor(eventId, packageId);
+    const sizes = await sizesFor(eventId, packageId, designId);
     res.json({ success: true, sizes, problems });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -168,23 +209,32 @@ router.get("/:eventId/:packageId/orders", async (req, res) => {
       .sort({ createdAt: 1 })
       .lean();
 
+    /* Packing wale din do ginti chahiye: kaunsa design kitna, aur
+       us design mein kaunsi size kitni. Sirf size ki ginti se parcel
+       nahi pack ho sakta jab do design hon. */
     const bySize = {};
+    const byDesign = {};
     for (const r of regs) {
-      const s = r.tshirtSize || "—";
-      bySize[s] = (bySize[s] || 0) + 1;
+      const sz = r.tshirtSize || "—";
+      const dn = r.tshirtDesign || "(first design)";
+      bySize[sz] = (bySize[sz] || 0) + 1;
+      byDesign[dn] = byDesign[dn] || {};
+      byDesign[dn][sz] = (byDesign[dn][sz] || 0) + 1;
     }
 
     res.json({
       success: true,
       total: regs.length,
       bySize,
+      byDesign,
       rows: regs.map((r, i) => ({
         sr:          i + 1,
         bibNumber:   r.bibNumber || "",
         name:        r.user?.name  || "",
         email:       r.user?.email || "",
         phone:       r.user?.phone || "",
-        tshirtSize:  r.tshirtSize  || "",
+        tshirtDesign: r.tshirtDesign || "",
+        tshirtSize:   r.tshirtSize   || "",
         amount:      r.amount      || 0,
         medalStatus: r.medalStatus || "pending",
         trackingId:  r.trackingId  || "",

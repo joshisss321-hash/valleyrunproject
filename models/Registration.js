@@ -32,6 +32,9 @@ const registrationSchema = new mongoose.Schema(
     packageId:    { type: String, default: "" },
     packageLabel: { type: String, default: "" },
     tshirtSize:   { type: String, default: "" },
+    /* Kaunsa design — naam se, id se nahi. Parcel pack karne wale ko
+       "Discipline Black/Gold" kaam ka hai, "design-2" nahi. */
+    tshirtDesign: { type: String, default: "" },
 
     // ── 🎟️ COUPON / REFERRAL ─────────────────────────────────
     couponCode:     { type: String, default: "" },

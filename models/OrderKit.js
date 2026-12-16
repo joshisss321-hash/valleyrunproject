@@ -43,6 +43,10 @@ const orderKitSchema = new mongoose.Schema(
     packageLabel: { type: String, default: "" },
     packageKind:  { type: String, default: "" },
 
+    /* Kaunsa design chuna — khali matlab package ka pehla design */
+    designId:   { type: String, default: "" },
+    designName: { type: String, default: "" },
+
     /* Jis package ko size chahiye usi mein bharta hai */
     tshirtSize: { type: String, default: "" },
 

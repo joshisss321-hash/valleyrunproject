@@ -71,6 +71,7 @@ router.get("/export/:eventSlug", protect, async (req, res) => {
          Only" likh dete hain, taaki sheet mein khaana khali na
          dikhe aur koi samjhe ki data gum ho gaya. */
       packageLabel: r.packageLabel || "Medal Only",
+      tshirtDesign: r.tshirtDesign || "",
       tshirtSize:   r.tshirtSize   || "",
       address1:    r.user?.address1 || "",
       address2:    r.user?.address2 || "",

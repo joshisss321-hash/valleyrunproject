@@ -42,6 +42,7 @@ const registrationConfirmed = ({ event, name, paymentId, registration }) => {
   const isKit   = !!registration?.packageId;
   const size    = registration?.tshirtSize || "";
   const pkgName = registration?.packageLabel || "";
+  const design  = registration?.tshirtDesign || "";
   const amount  = Number(registration?.amount) || 0;
   const bib     = registration?.bibNumber || "";
 
@@ -51,6 +52,7 @@ const registrationConfirmed = ({ event, name, paymentId, registration }) => {
   const kitRows = isKit
     ? [
         row("Package", esc(pkgName || "Medal + Premium T-Shirt")),
+        design ? row("T-Shirt", esc(design)) : "",
         size ? row("T-Shirt Size", `<strong>${esc(size)}</strong>`) : "",
       ].filter(Boolean).join("\n                ")
     : "";
@@ -65,7 +67,7 @@ const registrationConfirmed = ({ event, name, paymentId, registration }) => {
     ? `
               <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:16px 20px;margin:0 0 24px">
                 <p style="margin:0;font-size:14px;color:#92400e;line-height:1.6">
-                  👕 Your <strong>${esc(pkgName || "Premium Race Kit")}</strong>${size ? ` in size <strong>${esc(size)}</strong>` : ""} is reserved.
+                  👕 Your <strong>${esc(pkgName || "Premium Race Kit")}</strong>${design ? ` — ${esc(design)}` : ""}${size ? ` in size <strong>${esc(size)}</strong>` : ""} is reserved.
                   Your T-shirt and medal are dispatched together after your activity is verified — you will get one parcel, not two.
                 </p>
               </div>`

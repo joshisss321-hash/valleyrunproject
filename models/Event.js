@@ -88,6 +88,41 @@ const eventSchema = new mongoose.Schema(
             default: [],
           },
         },
+
+        /* ── Aur designs ──
+           Upar wala `product` PEHLA design hai — wahi jo pehle se
+           bhara hua hai. Ye array usse AAGE ke designs rakhta hai.
+
+           Pehle design ko is array mein na daalne ki wajah: uske
+           stock rows (KitSize) mein `designId` khali hai. Agar use
+           yahan shift karte to har row ki designId badalni padti —
+           yaani live stock par migration. Khali designId ko hi
+           "design 1" maan lena usse kahin surakshit hai.
+
+           Har design ka apna stock hai: 20 black M aur 15 gold M
+           alag kapde hain, ek ginti mein nahi aa sakte. */
+        designs: {
+          type: [{
+            _id: false,
+            id:   { type: String, required: true },   // slug, package ke andar unique
+            name: { type: String, default: "" },
+            description: { type: String, default: "" },
+
+            images: {
+              type: [{
+                _id:  false,
+                url:  { type: String, default: "" },
+                alt:  { type: String, default: "" },
+                view: { type: String, default: "gallery" },
+              }],
+              default: [],
+            },
+
+            isActive:  { type: Boolean, default: false },
+            sortOrder: { type: Number,  default: 0 },
+          }],
+          default: [],
+        },
       }],
       default: [],
     },
