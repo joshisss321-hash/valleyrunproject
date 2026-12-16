@@ -6,7 +6,7 @@ const Event    = require("../models/Event");
 const KitSize  = require("../models/KitSize");
 const OrderKit = require("../models/OrderKit");
 const Registration = require("../models/Registration");
-const { listPackages, sizesFor, designsFor, sweepHolds, kitEnabled } = require("../utils/eventPackages");
+const { listPackages, sizesFor, designsFor, designQuery, sweepHolds, kitEnabled } = require("../utils/eventPackages");
 
 /* Event ke packages ka admin hissa.
  *
@@ -56,8 +56,23 @@ router.get("/:eventId", async (req, res) => {
       console.error("⚠️ KitSize index sync fail:", err.message);
     }
 
+    /* Purani rows mein designId field hai hi nahi (wo design wale
+       badlav se pehle bani thin). Unhe bhar dete hain, warna admin
+       ka upsert unhe dhoondh nahi paata aur DUPLICATE row bana
+       deta — yaani ek hi size ki do ginti.
+
+       Ye idempotent hai: pehli baar ke baad kuch nahi karta. */
+    try {
+      await KitSize.updateMany(
+        { designId: { $exists: false } },
+        { $set: { designId: "" } }
+      );
+    } catch (err) {
+      console.error("⚠️ designId backfill fail:", err.message);
+    }
+
     const sizeRows = async (pkgId, designId) =>
-      (await KitSize.find({ event: event._id, packageId: pkgId, designId: designId || "" })
+      (await KitSize.find({ event: event._id, packageId: pkgId, designId: designQuery(designId) })
         .sort({ sortOrder: 1, label: 1 }).lean())
         .map((s) => ({
           label:     s.label,
@@ -136,6 +151,22 @@ router.put("/:eventId/:packageId/sizes", async (req, res) => {
     /* Index purana ho to doosre design ka stock save hi nahi hoga */
     try { await KitSize.syncIndexes(); }
     catch (err) { console.error("⚠️ KitSize index sync fail:", err.message); }
+
+    /* Purani rows mein designId field hai hi nahi (wo design wale
+       badlav se pehle bani thin). Unhe bhar dete hain, warna admin
+       ka upsert unhe dhoondh nahi paata aur DUPLICATE row bana
+       deta — yaani ek hi size ki do ginti.
+
+       Ye idempotent hai: pehli baar ke baad kuch nahi karta. */
+    try {
+      await KitSize.updateMany(
+        { designId: { $exists: false } },
+        { $set: { designId: "" } }
+      );
+    } catch (err) {
+      console.error("⚠️ designId backfill fail:", err.message);
+    }
+
 
     await sweepHolds().catch(() => {});
 

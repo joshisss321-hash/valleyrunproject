@@ -78,6 +78,22 @@ const listPackages = (event) => {
   return out.sort((a, b) => a.sortOrder - b.sortOrder);
 };
 
+/* ── Purani rows ka designId ──────────────────────────────
+ * Jo KitSize rows design wale badlav se PEHLE bani thin, unme
+ * `designId` field hai hi nahi. Mongo mein `{designId: ""}` aise
+ * documents se match NAHI karta — field ka na hona aur khali hona
+ * do alag baatein hain.
+ *
+ * Isi se live par kit ek baar unbuyable ho gaya tha: sizes mili
+ * hi nahi, to design chhoot gaya aur package bikna band.
+ *
+ * `{$in: ["", null]}` dono pakad leta hai — `null` missing field
+ * se bhi match karta hai. Admin route purani rows ko bhar bhi
+ * deta hai, par read ka raasta uska intezaar nahi kar sakta.
+ */
+const designQuery = (designId) =>
+  designId ? designId : { $in: ["", null] };
+
 /* ── Package ke saare designs ─────────────────────────────
    Pehla design `product` se banta hai aur uski id KHALI rehti hai.
    Uske stock rows mein bhi designId khali hai, isliye dono apne aap
@@ -130,7 +146,7 @@ const findPackage = (event, packageId) => {
    `available` = stock − reserved. Admin ne size band ki ho to
    available 0 hi maana jaata hai. */
 const sizesFor = async (eventId, packageId, designId = "") => {
-  const rows = await KitSize.find({ event: eventId, packageId, designId: designId || "" })
+  const rows = await KitSize.find({ event: eventId, packageId, designId: designQuery(designId) })
     .sort({ sortOrder: 1, label: 1 })
     .lean();
 
@@ -281,7 +297,7 @@ const resolveSelection = async ({ event, packageId, tshirtSize, designId }) => {
     }
 
     const row = await KitSize.findOne({
-      event: event._id, packageId, designId: design.id, label: size,
+      event: event._id, packageId, designId: designQuery(design.id), label: size,
     }).lean();
     if (!row || row.isActive === false) {
       return {
@@ -330,7 +346,7 @@ const holdSize = async ({ eventId, packageId, label, designId = "" }) => {
     {
       event: eventId,
       packageId,
-      designId: designId || "",
+      designId: designQuery(designId),
       label,
       isActive: true,
       $expr: { $gte: [{ $subtract: ["$stock", { $ifNull: ["$reserved", 0] }] }, 1] },
@@ -347,7 +363,7 @@ const holdSize = async ({ eventId, packageId, label, designId = "" }) => {
    0 se neeche kabhi nahi — $max se roka hua hai. */
 const releaseSize = async ({ eventId, packageId, label, designId = "" }) => {
   await KitSize.findOneAndUpdate(
-    { event: eventId, packageId, designId: designId || "", label },
+    { event: eventId, packageId, designId: designQuery(designId), label },
     [{ $set: { reserved: { $max: [0, { $subtract: [{ $ifNull: ["$reserved", 0] }, 1] }] } } }]
   );
 };
@@ -366,7 +382,7 @@ const applyKit = async (orderId) => {
 
   if (kit.tshirtSize) {
     await KitSize.findOneAndUpdate(
-      { event: kit.event, packageId: kit.packageId, designId: kit.designId || "",
+      { event: kit.event, packageId: kit.packageId, designId: designQuery(kit.designId),
         label: kit.tshirtSize, stock: { $gte: 1 } },
       [{
         $set: {
@@ -409,6 +425,7 @@ module.exports = {
   MEDAL_ONLY,
   HOLD_MINUTES,
   kitEnabled,
+  designQuery,
   listPackages,
   publicPackages,
   findPackage,
