@@ -61,6 +61,19 @@ const eventSchema = new mongoose.Schema(
         /* Poora bundle daam. 0 ya khali = kabhi nahi bikega */
         price: { type: Number, default: 0, min: 0 },
 
+        /* Kaat kar dikhane wala reference daam (MRP).
+         *
+         * Khali = kuch nahi dikhega, aur yahi default hai. Ye
+         * jaan-boojh kar khali rakha gaya hai: kaata hua daam
+         * tabhi dikhna chahiye jab wo SACH MEIN kabhi liya gaya ho
+         * ya supplier ka asli MRP ho. Mann se number daal kar
+         * "SAVE ₹300" likhna India mein misleading pricing hai, aur
+         * bharosa ek baar tootta hai to wapas nahi aata.
+         *
+         * Bachat yahan likhi nahi jaati — wo price se khud gini
+         * jaati hai, taaki do number kabhi aapas mein na ladein. */
+        compareAtPrice: { type: Number, default: 0, min: 0 },
+
         isActive:  { type: Boolean, default: false },
         sortOrder: { type: Number,  default: 0 },
 

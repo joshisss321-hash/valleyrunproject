@@ -68,6 +68,11 @@ const listPackages = (event) => {
       badge: p.badge || "",
       description: p.description || "",
       price: Number(p.price),
+      /* Sirf tab bhejte hain jab admin ne bhara ho AUR wo asli
+         daam se zyada ho. Barabar ya kam ho to kaat kar dikhane ka
+         koi matlab hi nahi — wo sirf bhram failata. */
+      compareAtPrice:
+        Number(p.compareAtPrice) > Number(p.price) ? Number(p.compareAtPrice) : 0,
       requiresSize: !!p.requiresSize,
       isActive: true,
       sortOrder: Number(p.sortOrder) || 1,
