@@ -18,7 +18,16 @@ const upload = multer({ dest: 'uploads/' });
 // GET /api/admin/events
 router.get('/', protect, async (req, res) => {
   try {
-    const events = await Event.find().sort({ createdAt: -1 }).lean();
+    /* Admin ko wahi kram dikhe jo site par hai — warna wo upar-neeche
+       karke confirm hi nahi kar payega ki theek hua ya nahi.
+       Wahi niyam: number wale pehle, baaki purane tareeke se. */
+    const events = await Event.find().lean();
+    events.sort((a, b) => {
+      const ao = a.displayOrder > 0 ? a.displayOrder : Infinity;
+      const bo = b.displayOrder > 0 ? b.displayOrder : Infinity;
+      if (ao !== bo) return ao - bo;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
     const withCounts = await Promise.all(
       events.map(async (ev) => ({
         ...ev,

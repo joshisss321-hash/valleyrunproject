@@ -45,7 +45,23 @@ router.get("/", async (req, res) => {
   try {
 
     // 🔥 Only active events
-    const events = await Event.find({ active: true }).sort({ createdAt: -1 }).lean();
+    const events = await Event.find({ active: true }).lean();
+
+    /* ── Kram ──
+       Jin par number daala gaya hai wo pehle, chhote se bade.
+       Jin par nahi daala (0) wo uske baad, purane tareeke se —
+       jo baad mein bana wo upar.
+
+       Mongo ke sort se ye nahi hota: wahan 0 sabse pehle aata,
+       yaani number daalte hi wo event sabse NEECHE chala jaata —
+       bilkul ulta. Isliye yahan JS mein. List chhoti hai (16
+       events), to ismein kuch kharcha bhi nahi. */
+    events.sort((a, b) => {
+      const ao = a.displayOrder > 0 ? a.displayOrder : Infinity;
+      const bo = b.displayOrder > 0 ? b.displayOrder : Infinity;
+      if (ao !== bo) return ao - bo;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
 
     /* `price` par abhi wala daam — early bird khatam ho gaya to nayi keemat.
        Isse har page apne aap sahi daam dikhata hai, alag se hisaab nahi. */

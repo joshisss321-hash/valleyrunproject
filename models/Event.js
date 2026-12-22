@@ -177,6 +177,15 @@ const eventSchema = new mongoose.Schema(
     isRegistrationOpen: { type: Boolean, default: true },
     isFeatured:         { type: Boolean, default: false },
 
+    /* ── Site par kaunsa event upar ──
+       Chhota number pehle. Khali/0 wale sab barabar hain, aur unke
+       beech purana tareeka hi chalta hai (jo baad mein bana wo upar).
+
+       Default 0 jaan-boojh kar: isse aaj ke saare events ka kram
+       bilkul waisa ka waisa rehta hai. Admin sirf un events par
+       number daale jinhe wo khaaskar upar ya neeche chahta hai. */
+    displayOrder:       { type: Number,  default: 0 },
+
     // ── Extra ────────────────────────────────────────────────
     /* Is event ka apna WhatsApp GROUP link (site-wide channel se alag).
        Bhara ho to registration email aur success page dono par button
