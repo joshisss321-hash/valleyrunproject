@@ -33,17 +33,35 @@ const app = express();
 /* Server kab se chal raha hai — purana deploy pakadne mein kaam aata hai */
 const STARTED_AT = new Date().toISOString();
 
-/* ── CORS ── */
+/* ── CORS ──
+   Sirf ye origins browser se API call kar sakte hain. Wildcard
+   ("*") jaan-boojh kar nahi: credentials: true ke saath browser
+   wildcard maanta hi nahi, aur khuli API kisi ke bhi page ko
+   logged-in runner ke token se call karne degi. */
+const ALLOWED_ORIGINS = [
+  "http://localhost:3000",                                  // local dev
+
+  "https://valleyrun.in",                                   // production
+  "https://www.valleyrun.in",                               // production
+
+  "https://valleyrun.vercel.app",                           // purana Vercel
+  "https://frontendvalley-run-project-36s2.vercel.app",     // purana Vercel account
+  "https://frontendvalley-run-project-rosy.vercel.app",     // naya Vercel account
+];
+
 app.use(
   cors({
-    origin: [
-      "http://localhost:3000",
-      "https://valleyrun.in",
-      "https://www.valleyrun.in",
-      "https://valleyrun.vercel.app",
-      "https://frontendvalley-run-project-36s2.vercel.app",
-    ],
-    methods: ["GET", "POST", "PUT", "DELETE", "PATCH"],
+    origin: ALLOWED_ORIGINS,
+
+    /* OPTIONS isliye ki preflight ka jawab Access-Control-Allow-Methods
+       mein ye bhi dikhe — kuch strict client iske bina atak jaate hain. */
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+
+    /* Frontend sirf yahi do bhejta hai: Content-Type har JSON call par,
+       Authorization admin aur runner ke Bearer token par. Khuli chhodne
+       ke bajaye ginaa diya. */
+    allowedHeaders: ["Content-Type", "Authorization"],
+
     credentials: true,
   })
 );
