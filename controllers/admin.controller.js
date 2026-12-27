@@ -2,6 +2,7 @@
 // Ye file create karo — sab admin operations yahan honge
 
 const jwt = require("jsonwebtoken");
+const { cleanEventBody } = require("../utils/cleanPackages");
 const Event = require("../models/Event");
 const Registration = require("../models/Registration");
 const cloudinary = require("cloudinary").v2;
@@ -141,13 +142,14 @@ exports.createEvent = async (req, res) => {
   }
 };
 
-// ─── UPDATE EVENT ─────────────────────────────────────────────────────────────
+// ─── UPDATE EVENT ───────────────────────────────────────────────
 // PUT /api/admin/events/:id
 exports.updateEvent = async (req, res) => {
   try {
+    /* designs se bina-id wale hata do — wajah utils/cleanPackages.js */
     const event = await Event.findByIdAndUpdate(
       req.params.id,
-      { ...req.body, updatedAt: new Date() },
+      { ...cleanEventBody(req.body), updatedAt: new Date() },
       { new: true, runValidators: true }
     );
     if (!event) return res.status(404).json({ success: false, message: "Event not found" });

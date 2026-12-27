@@ -1,4 +1,5 @@
 const express    = require('express');
+const { cleanEventBody } = require("../utils/cleanPackages");
 const router     = express.Router();
 const multer     = require('multer');
 const fs         = require('fs');
@@ -123,8 +124,17 @@ router.get('/:id', protect, async (req, res) => {
 // PUT /api/admin/events/:id
 router.put('/:id', protect, async (req, res) => {
   try {
+    /* ⚠️ `designs` mein se bina-id wale hata do.
+
+       Admin GET package ke saath ek synthetic design lautata hai
+       jiski id khali hoti hai (wo `product` se banta hai, DB mein
+       hota hi nahi). Wahi object wapas aate hi schema mana kar
+       deta tha: "packages.0.designs.0.id: Path 'id' is required".
+       Poora event save ruk jaata tha.
+
+       Detail aur wajah: utils/cleanPackages.js */
     const event = await Event.findByIdAndUpdate(
-      req.params.id, req.body, { new: true, runValidators: true }
+      req.params.id, cleanEventBody(req.body), { new: true, runValidators: true }
     );
     if (!event) return res.status(404).json({ success: false, message: 'Not found' });
     res.json({ success: true, event });

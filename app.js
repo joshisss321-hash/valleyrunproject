@@ -117,6 +117,12 @@ app.use("/api",             runRoutes);
 app.use("/api",             medalReviewRoutes);
 app.use("/api", publicReviews);
 
+/* Participants apna review khud bhej sakte hain — WhatsApp mein
+   share karne layak link. Login nahi chahiye, isliye route ke
+   andar rate limit aur sakht validation hai. Kuch bhi website par
+   admin ke approve kiye bina nahi dikhta. */
+app.use("/api", require("./routes/reviews.submit"));
+
 /* ── 🆕 USER (runner) AUTH + PROFILE ── */
 app.use("/api/auth",    authUserRoutes);
 app.use("/api/profile", profileRoutes);
