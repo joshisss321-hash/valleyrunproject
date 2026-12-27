@@ -143,6 +143,11 @@ app.use("/api/admin/tracking",       adminTracking);
    unka koi /:param route isse pehle match kar sakta hai. */
 app.use("/api/admin/marketing",      require("./routes/admin.marketing"));
 
+/* Loyalty coupons — Marketing ke andar. `protect` route ke andar
+   laga hai, aur ye bare "/api/admin" se PEHLE hai taaki uska koi
+   /:param route ise na kha jaaye. */
+app.use("/api/admin/loyalty",        require("./routes/admin.loyalty"));
+
 /* Medal Store admin — ye HAMESHA chalu hai, MEDAL_STORE_ENABLED se
    bandha nahi. Wajah: admin ko switch on karne se PEHLE products
    aur stock bharne hote hain. Andar `protect` laga hai. */
@@ -182,11 +187,26 @@ if (String(process.env.MEDAL_STORE_ENABLED).toLowerCase() === "true") {
    aur Valley Run (events, registration, medal) jyon ka tyon chalta rehta
    hai — na koi route hatana padta hai, na deploy palatna padta hai.
    Default band hai: galti se aadha-adhura store live na ho jaye. */
+/* ── Valley Store ka ADMIN — HAMESHA chalu ──
+   Bilkul wahi wajah jo medal store ke admin ki hai (upar line ~147):
+   switch on karne se PEHLE products, photo, stock, category aur
+   settings bharni hoti hain. Agar admin bhi STORE_ENABLED ke peeche
+   hota to store kabhi taiyar hi nahi hota — ya use aadha-adhura
+   live karna padta.
+
+   Public taraf (neeche) ab bhi band hai. Har route ke andar
+   `protect` laga hai, isliye bina admin login ke yahan kuch nahi
+   khulta — ye test mein bhi jaancha gaya hai. */
+app.use("/api/admin/store/products",   require("./routes/store/admin.products"));
+app.use("/api/admin/store/categories", require("./routes/store/admin.categories"));
+app.use("/api/admin/store/settings",   require("./routes/store/admin.settings"));
+app.use("/api/admin/store/orders",     require("./routes/store/admin.orders"));
+app.use("/api/admin/store/coupons",    require("./routes/store/admin.coupons"));
+app.use("/api/admin/store/overview",   require("./routes/store/admin.overview"));
+
 if (String(process.env.STORE_ENABLED).toLowerCase() === "true") {
   app.use("/api/store",                 require("./routes/store/public"));
-  app.use("/api/admin/store/products",  require("./routes/store/admin.products"));
-  app.use("/api/admin/store/categories",require("./routes/store/admin.categories"));
-  app.use("/api/admin/store/settings",  require("./routes/store/admin.settings"));
+  app.use("/api/store",                 require("./routes/store/checkout"));
   console.log("🛒 Valley Store routes chalu");
 } else {
   // Frontend ko saaf jawab mile, 404 ki paheli nahi

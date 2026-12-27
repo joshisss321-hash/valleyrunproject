@@ -4,6 +4,7 @@ const Registration = require("../models/Registration");
 const Event = require("../models/Event");
 const User = require("../models/User");
 const sendEmail = require("../utils/sendEmail");
+const loyalty = require("../utils/loyalty");
 const { resolveDiscount, encodePromo, decodePromo } = require("../utils/referral");
 const { completeRegistration } = require("../utils/completeRegistration");
 const { safeUrl } = require("../utils/safeUrl");
@@ -239,32 +240,77 @@ const createOrder = async (req, res) => {
     let discount      = 0;
     let referrerId    = "";
 
+    let loyaltyPercent = 0;   // 0 = loyalty coupon nahi tha
+
     if (couponCode && String(couponCode).trim()) {
-      /* Coupon sirf medal wale hisse par lagta hai, poore kit par
-         nahi. T-shirt mein asli lagat hai — 10% ka coupon ₹949 ke
-         kit par ₹95 kaat leta, jabki medal par wahi ₹35 hai.
+      /* Bina paise ke padi purani rok pehle chhod do — warna user
+         ka apna coupon uske hi adhoore checkout ki wajah se atka
+         dikhta hai. */
+      await loyalty.sweepReservations().catch(() => {});
 
-         Medal Only par ye wahi purana number hai, isliye aaj ke
-         kisi bhi coupon ka behaviour nahi badla. */
-      const couponBase = selection && !selection.isMedalOnly
-        ? selection.medalPart
-        : originalAmount;
+      /* ── 1. Pehle dekho: loyalty coupon hai kya? ──
 
-      const result = await resolveDiscount({
-        code:   couponCode,
+         ⚠️ Loyalty coupon POORE package par lagta hai, sirf medal
+         ke hisse par nahi — baaki coupons ke ulta.
+
+         Wajah: ye lautne wale runner ka inaam hai, aur uska
+         pura matlab hi T-shirt package par zyada chhoot (16%)
+         dena hai. Medal-part wala niyam referral/manual coupons
+         par jyon ka tyon hai; unka behaviour ek ratti nahi badla. */
+      /* ⚠️ Maalik ki pehchaan SIRF login se.
+
+         Email se milate to koi bhi doosre ki email type karke
+         uska coupon kha jaata. `req.user` tabhi bharta hai jab
+         asli token aaya ho. */
+      const lq = await loyalty.quote({
+        code:      couponCode,
+        userId:    req.user?._id,
         email,
-        amount: couponBase,
         eventSlug,
+        amount:    originalAmount,                 // poora package
+        hasTshirt: !!(selection && !selection.isMedalOnly),
       });
 
-      if (!result.ok) {
-        return res.status(400).json({ success: false, message: result.message });
-      }
+      if (lq.ok) {
+        discount       = lq.discount;
+        appliedCoupon  = lq.code;
+        loyaltyPercent = lq.percent;
+        payable        = originalAmount - discount;
+      } else if (!lq.notLoyalty) {
+        /* Loyalty coupon tha par chal nahi saka — saaf wajah bhejo.
+           Login hi nahi hai to alag code, taaki frontend "sign in"
+           ka raasta dikha sake, sirf "invalid" na likhe. */
+        if (!req.user) {
+          return res.status(401).json({
+            success: false,
+            code: "LOGIN_REQUIRED",
+            message: "Please sign in with the account that received this coupon.",
+          });
+        }
+        return res.status(400).json({ success: false, message: lq.message });
+      } else {
+        /* ── 2. Purana raasta — referral / manual coupon ──
+           Ek line bhi nahi badli. */
+        const couponBase = selection && !selection.isMedalOnly
+          ? selection.medalPart
+          : originalAmount;
 
-      discount      = Math.min(result.discount, Math.max(0, originalAmount - 1));
-      appliedCoupon = result.couponCode;
-      referrerId    = result.referrerId ? String(result.referrerId) : "";
-      payable       = originalAmount - discount;
+        const result = await resolveDiscount({
+          code:   couponCode,
+          email,
+          amount: couponBase,
+          eventSlug,
+        });
+
+        if (!result.ok) {
+          return res.status(400).json({ success: false, message: result.message });
+        }
+
+        discount      = Math.min(result.discount, Math.max(0, originalAmount - 1));
+        appliedCoupon = result.couponCode;
+        referrerId    = result.referrerId ? String(result.referrerId) : "";
+        payable       = originalAmount - discount;
+      }
     }
 
     /* ── Size rok lo, order banane se PEHLE ──────────────────
@@ -292,6 +338,14 @@ const createOrder = async (req, res) => {
 
     /* Yahan se aage kuch bhi toote to rok chhodni hai, warna wo size
        20 minute tak bekaar block padi rahegi */
+    /* Loyalty coupon ki rok bhi chhodni hai — warna user ka apna
+       coupon uske hi adhoore checkout mein 20 minute atka rehta
+       hai aur wo dobara koshish nahi kar paata. */
+    const unholdCoupon = async (orderId) => {
+      if (!loyaltyPercent || !appliedCoupon) return;
+      await loyalty.release({ code: appliedCoupon, orderId }).catch(() => {});
+    };
+
     const unhold = async () => {
       if (!heldSize) return;
       await pkgs.releaseSize({
@@ -325,7 +379,7 @@ const createOrder = async (req, res) => {
         pincode:   pincode   || "",
         category:  category  || "General",
         source:    source    || "",
-        promo:     encodePromo({ couponCode: appliedCoupon, discount, referrerId }),
+        promo:     encodePromo({ couponCode: appliedCoupon, discount, referrerId, loyaltyPercent }),
 
         /* Sirf Razorpay ke dashboard mein aankh se dekhne ke liye.
            Code ise KABHI nahi padhta — package aur size ka sach
@@ -340,6 +394,32 @@ const createOrder = async (req, res) => {
     } catch (err) {
       await unhold();
       throw err;
+    }
+
+    /* ── Loyalty coupon par ROK ──────────────────────────────
+       Razorpay order ban chuka hai, ab coupon rok lo.
+
+       ⚠️ Rok ek atomic update hai: do checkout ek saath shuru hon
+       to ek hi jeetega. Jo haara, uska Razorpay order bana to hai
+       par use saaf mana kar dete hain — paisa katne se pehle.
+
+       Coupon "use hua" abhi bhi nahi ginta. Wo tabhi hota hai jab
+       payment verify ho jaye (completeRegistration → markCouponUsed). */
+    if (loyaltyPercent && appliedCoupon) {
+      const held = await loyalty.reserve({
+        code:    appliedCoupon,
+        userId:  req.user._id,
+        orderId: order.id,
+      });
+
+      if (!held.ok) {
+        await unhold();
+        return res.status(409).json({
+          success: false,
+          code: "COUPON_IN_USE",
+          message: held.message,
+        });
+      }
     }
 
     /* ── Package ka parcha ──────────────────────────────────
@@ -374,6 +454,7 @@ const createOrder = async (req, res) => {
       } catch (err) {
         console.error("❌ OrderKit save fail:", err.message);
         await unhold();
+        await unholdCoupon(order.id);
         return res.status(500).json({
           success: false,
           message: "Could not start the payment. Please try again.",
@@ -534,6 +615,7 @@ const verifyPayment = async (req, res) => {
       amountPaid,
       couponCode:     promo.couponCode,
       discountAmount: promo.discountAmount,
+      loyaltyPercent: promo.loyaltyPercent,
       referrerId:     promo.referrerId,
     });
 

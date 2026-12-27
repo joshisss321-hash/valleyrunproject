@@ -8,7 +8,7 @@ const storeSettingsSchema = new mongoose.Schema(
     key: { type: String, default: "store", unique: true },  // hamesha "store"
 
     storeName: { type: String, default: "Valley Store" },
-    tagline:   { type: String, default: "" },
+    tagline:   { type: String, default: "Curated Lifestyle. Rooted in the Himalayas." },
 
     supportEmail: { type: String, default: "" },
     supportPhone: { type: String, default: "" },
@@ -51,12 +51,14 @@ const storeSettingsSchema = new mongoose.Schema(
     aboutStore:         { type: String, default: "" },
 
     /* ── Homepage ka content ── */
-    heroHeading:  { type: String, default: "Bring the Goodness of the Himalayas Home." },
+    /* Default copy ab Valley Store ki hai, purani Pahadi-store ki
+       nahi. Admin ise badal sakta hai; ye sirf shuruaati line hai. */
+    heroHeading:  { type: String, default: "Discover Something Exceptional." },
     heroSubtext:  { type: String, default: "" },
     heroImage:    { type: String, default: "" },
     heroCtaText:  { type: String, default: "Shop All Products" },
     heroCtaLink:  { type: String, default: "/store/search" },
-    storyHeading: { type: String, default: "From Our Mountains to Your Home." },
+    storyHeading: { type: String, default: "Curated Lifestyle. Rooted in the Himalayas." },
     storyBody:    { type: String, default: "" },
     storyImage:   { type: String, default: "" },
 

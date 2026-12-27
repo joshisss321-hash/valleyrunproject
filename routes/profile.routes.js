@@ -9,6 +9,8 @@ const Coupon        = require("../models/Coupon");
 const Event         = require("../models/Event");
 const imagekit      = require("../config/cloudinary");
 
+const LoyaltyCampaign = require("../models/LoyaltyCampaign");
+const loyalty = require("../utils/loyalty");
 const { protectUser } = require("../middleware/userAuth");
 const { submissionWindow } = require("../utils/submissionWindow");
 const { buildStats }  = require("../utils/coach");
@@ -356,6 +358,103 @@ router.get("/", protectUser, async (req, res) => {
    GET /api/profile/track/:registrationId
    Sirf medal tracking — polling ke liye halka endpoint
 ═══════════════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════
+   GET /api/profile/loyalty
+
+   "Your Returning Runner Reward" — apna coupon.
+
+   ⚠️ `protectUser` lagta hai aur coupon `req.user._id` se dhoondha
+   jaata hai. Koi parameter nahi liya jaata, isliye kisi aur ka
+   coupon maangne ka raasta hi nahi hai.
+
+   Coupon yahin ban bhi jaata hai (idempotent) — taaki jo banda
+   backfill ke BAAD register kare, usay bhi profile kholte hi
+   apna coupon mil jaye, admin ko dobara script chalani na pade.
+═══════════════════════════════════════════════ */
+router.get("/loyalty", protectUser, async (req, res) => {
+  try {
+    const campaign = await LoyaltyCampaign.findOne({ active: true }).sort({ createdAt: -1 });
+
+    /* Eligible hai? — ek bhi paid registration. */
+    const paid = await Registration.countDocuments({ user: req.user._id, status: "paid" });
+    if (paid === 0) {
+      return res.json({ success: true, eligible: false });
+    }
+
+    /* Coupon is CAMPAIGN ka dhoondho, kisi bhi purane ka nahi.
+       Pichhle campaign ka coupon abhi dikhana galat hoga — wo
+       chal hi nahi raha. */
+    let coupon = campaign
+      ? await Coupon.findOne({ owner: req.user._id, kind: "loyalty", campaign: campaign._id })
+      : null;
+
+    /* Nahi hai aur campaign chalu hai to abhi bana do */
+    if (!coupon && campaign) {
+      const r = await loyalty.ensureCoupon({
+        userId: req.user._id,
+        name:   req.user.name,
+        email:  req.user.email,
+        campaign,
+      });
+      /* ⚠️ `sibling` ka matlab: is number par coupon pehle se hai,
+         par KISI AUR account ka. Wo coupon yahan nahi dikhana —
+         redemption `owner` ki user id se bandha hai, to code dikha
+         dete to banda use karta aur reject ho jaata. Usse behtar
+         hai saaf-saaf bata dena. */
+      if (r.ok && !r.sibling) coupon = r.coupon;
+    }
+
+    if (!coupon) {
+      /* Reward is number par hai, par doosre account par? */
+      const sib = campaign
+        ? await loyalty.siblingCoupon({ userId: req.user._id, campaign })
+        : null;
+
+      if (sib) {
+        return res.json({
+          success: true,
+          eligible: true,
+          coupon: null,
+          /* Code kabhi nahi — sirf itna ki maujood hai */
+          sibling: { phoneTail: sib.phoneTail },
+        });
+      }
+
+      return res.json({ success: true, eligible: true, coupon: null });
+    }
+
+    /* Events ke naam — slug se customer ko kuch samajh nahi aata */
+    const events = campaign?.eventSlugs?.length
+      ? await Event.find({ slug: { $in: campaign.eventSlugs } }).select("title slug").lean()
+      : [];
+
+    res.json({
+      success: true,
+      eligible: true,
+      previousRegistrations: paid,
+      coupon: {
+        code: coupon.code,
+        status: loyalty.statusOf(coupon, campaign),
+        expiresAt: coupon.expiresAt,
+        usedAt: coupon.usedBy?.[0]?.at || null,
+      },
+      /* Chhoot ki darein campaign se — frontend mein kabhi hardcode
+         nahi, warna admin badle aur profile purana dikhata rahe. */
+      offer: campaign ? {
+        name: campaign.name,
+        normalPercent: campaign.normalPercent,
+        tshirtPercent: campaign.tshirtPercent,
+        expiresAt: campaign.expiresAt,
+        live: campaign.isLive().ok,
+        events: events.map((e) => ({ title: e.title, slug: e.slug })),
+      } : null,
+    });
+  } catch (err) {
+    console.error("profile loyalty:", err);
+    res.status(500).json({ success: false, message: "Could not load your reward." });
+  }
+});
+
 router.get("/track/:registrationId", protectUser, async (req, res) => {
   try {
     const reg = await Registration.findOne({

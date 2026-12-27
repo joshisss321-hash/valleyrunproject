@@ -37,6 +37,15 @@ const registrationSchema = new mongoose.Schema(
     tshirtDesign: { type: String, default: "" },
 
     // ── 🎟️ COUPON / REFERRAL ─────────────────────────────────
+    /* Kitne percent ki loyalty chhoot lagi. 0 = loyalty coupon tha
+       hi nahi (referral/manual/koi nahi).
+
+       Asli daam = amount + discountAmount — isliye alag field ki
+       zaroorat nahi. Par percent likhna zaroori hai: campaign ki
+       dar kal badal sakti hai, aur tab purane bill se 10% ya 16%
+       ka pata hi nahi chalta. */
+    loyaltyPercent: { type: Number, default: 0 },
+
     couponCode:     { type: String, default: "" },
     discountAmount: { type: Number, default: 0 },
 

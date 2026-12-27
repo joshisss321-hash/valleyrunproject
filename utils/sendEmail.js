@@ -18,6 +18,12 @@ const https = require("https");
  */
 const ONCE_ONLY = [
   /^Registration Confirmed/i,
+
+  /* Loyalty ka coupon ek hi baar jaana chahiye. Admin dobara
+     "send emails" daba de, ya script dobara chale — banda ko do
+     chitthi nahi milni chahiye. EmailLog ka unique index ise
+     database par pakka karta hai. */
+  /^Your Valley Run reward/i,
 ];
 
 const keyFor = ({ to, subject }) =>

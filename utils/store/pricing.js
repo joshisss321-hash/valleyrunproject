@@ -76,11 +76,26 @@ const priceRange = (product) => {
   };
 };
 
-/** Kahin bhi stock bacha hai? */
+/* ───────────────────────────────────────────────────────────────
+   KITNA MAAL SACH MEIN BIK SAKTA HAI
+
+   ⚠️ `stock` akela jhooth bolta hai. Checkout par maal pehle
+   `reserved` mein jaata hai aur `stock` tabhi ghatta hai jab paisa
+   aa jaye. To stock 1 aur reserved 1 ka matlab hai: kuch nahi
+   bacha — par `stock > 0` dekhein to "in stock" dikhega, shopper
+   cart mein daalega, aur checkout par 409 khayega.
+
+   Isliye har jagah wahi ginti jo stock engine use karta hai:
+       bik sakta hai = stock − reserved
+─────────────────────────────────────────────────────────────── */
+const leftOf = (x) =>
+  Math.max(0, (Number(x?.stock) || 0) - (Number(x?.reserved) || 0));
+
+/** Kahin bhi maal bacha hai? */
 const totalStock = (product) =>
   hasVariants(product)
-    ? activeVariants(product).reduce((n, v) => n + (Number(v.stock) || 0), 0)
-    : Number(product?.stock) || 0;
+    ? activeVariants(product).reduce((n, v) => n + leftOf(v), 0)
+    : leftOf(product);
 
 const inStock = (product) => totalStock(product) > 0;
 
@@ -122,14 +137,26 @@ const publicProduct = (p) => {
 
     ...range,
     inStock: inStock(p),
+    // bina variant wale product ke liye — variant wale par har variant ka apna
+    left: hasVariants(p) ? totalStock(p) : leftOf(p),
 
-    variants: activeVariants(p).map((v) => ({
-      _id: v._id,
-      label: v.label,
-      price: v.price,
-      mrp: v.mrp && v.mrp > v.price ? v.mrp : null,
-      inStock: (Number(v.stock) || 0) > 0,
-    })),
+    variants: activeVariants(p).map((v) => {
+      const left = leftOf(v);
+      return {
+        _id: v._id,
+        label: v.label,
+        price: v.price,
+        mrp: v.mrp && v.mrp > v.price ? v.mrp : null,
+        inStock: left > 0,
+
+        /* `left` jaan-bujh kar bheja ja raha hai — par ye listing par
+           "ONLY 2 LEFT" ka laal sticker banane ke liye NAHI hai. Wahan
+           wo sirf dabav banata hai. Size chunte waqt dikhana alag baat
+           hai: wahan ye kaam ki jaankari hai, aur shopper ko checkout
+           par 409 khaane se bachati hai. */
+        left,
+      };
+    }),
 
     ingredients: p.ingredients || "",
     sourceRegion: p.sourceRegion || "",
@@ -144,6 +171,14 @@ const publicProduct = (p) => {
       p.packerName    && { label: "Packed by",      value: p.packerName },
       p.countryOrigin && { label: "Country of Origin", value: p.countryOrigin },
     ].filter(Boolean),
+
+    /* Is product par shipping free hai ya nahi — frontend ko saaf
+       batana padta hai, warna wo store ki aam setting dikha deta
+       hai ("₹1500 se upar free"), jo medal ke liye galat hai.
+
+       `kind: "medal"` wahi nishaan hai jo shipping engine bhi
+       dekhta hai, to dono hamesha ek baat kahenge. */
+    freeShipping: p.kind === "medal",
 
     shippingNote: p.shippingNote || "",
     returnNote: p.returnNote || "",
@@ -163,6 +198,7 @@ const publicProduct = (p) => {
 };
 
 module.exports = {
+  leftOf,
   hasVariants,
   activeVariants,
   resolveLine,

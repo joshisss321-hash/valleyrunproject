@@ -2,7 +2,14 @@ const express = require("express");
 const router = express.Router();
 const crypto = require("crypto");
 
-const { markPaid, markFailed } = require("../../utils/store/medalOrder");
+/* Pehle `medalOrder` se aata tha, jo sirf kind:"medal" wale order
+   dhoondhta tha. Ab `order` se — wahi ek module dono tarah ke store
+   order sambhalta hai (medal aur Valley Store), aur email bhejte
+   waqt order.kind dekh kar sahi chitthi chunta hai.
+
+   Isliye naya webhook endpoint nahi banana pada aur Razorpay
+   dashboard mein kuch nahi badla. */
+const { markPaid, markFailed } = require("../../utils/store/order");
 
 /* ═══════════════════════════════════════════════════════════════
    MEDAL STORE — Razorpay webhook
@@ -56,8 +63,9 @@ router.post(
         const payment = event?.payload?.payment?.entity;
         if (!payment?.order_id) return;
 
-        /* Sirf medal ke orders. Event registration ka payment bhi
-           yahan aayega — uska koi medal order nahi milega aur
+        /* Store ke orders — medal bhi, Valley Store bhi. Event
+           registration ka payment bhi yahan aayega: uska koi
+           StoreOrder nahi milega (wo alag collection mein hai) aur
            markPaid chup-chaap `Order not found` lauta dega. */
         if (event.event === "payment.captured") {
           const r = await markPaid({
@@ -65,7 +73,7 @@ router.post(
             paymentId: payment.id,
           });
           if (r.ok && !r.alreadyDone) {
-            console.log(`✅ Medal order paid (webhook): ${r.order.orderNo}`);
+            console.log(`✅ Store order paid (webhook): ${r.order.orderNo} [${r.order.kind}]`);
           }
           return;
         }

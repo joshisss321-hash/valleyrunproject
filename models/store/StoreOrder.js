@@ -62,6 +62,16 @@ const storeOrderSchema = new mongoose.Schema(
     couponCode: { type: String, default: "" },
     discount:   { type: Number, default: 0, min: 0 },
     shipping:   { type: Number, default: 0, min: 0 },
+    /* Medals ki bulk chhoot — coupon se ALAG rakhi jaati hai.
+
+       Dono ko ek `discount` mein jod dete to purane bill par
+       "Discount (SAVE20)" likha aata aur rakam usse zyada hoti,
+       jo galat hai. Aur mahine ke hisaab mein kabhi pata na
+       chalta ki kitna coupon se gaya aur kitna bulk se.
+
+       Purane 38 order par ye 0 hai — field additive hai. */
+    bulkDiscount: { type: Number, default: 0, min: 0 },
+
     tax:        { type: Number, default: 0, min: 0 },
     total:      { type: Number, required: true, min: 0 },
 

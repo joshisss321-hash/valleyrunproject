@@ -25,7 +25,11 @@ router.get("/", async (_req, res) => {
   try {
     const cats = await StoreCategory.find({}).sort({ sortOrder: 1, name: 1 }).lean();
 
+    /* Medals ki ginti na ho — unki apni jagah hai, aur admin ko
+       lagta rehta ki category mein kuch hai jabki wo yahan se
+       dikhta hi nahi. */
     const counts = await StoreProduct.aggregate([
+      { $match: { kind: { $ne: "medal" } } },
       { $unwind: "$categories" },
       { $group: { _id: "$categories", n: { $sum: 1 } } },
     ]);
@@ -52,6 +56,33 @@ router.post("/", async (req, res) => {
     const category = await StoreCategory.create(data);
 
     res.status(201).json({ success: true, category });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/* ── PUT /reorder  — drag-drop ke baad poora kram ek saath ──
+
+   Ek-ek karke PUT bhejne se beech mein koi request fail ho jaye to
+   kram aadha badla reh jaata hai. Yahan poori list ek baar mein
+   aati hai, aur `bulkWrite` se ek hi baar database jaata hai.
+
+   ⚠️ Ye `/:id` se PEHLE likhna zaroori hai — warna Express
+   "reorder" ko ek id samajh kar PUT /:id par bhej deta hai. */
+router.put("/reorder", async (req, res) => {
+  try {
+    const order = Array.isArray(req.body.order) ? req.body.order : [];
+    if (!order.length) {
+      return res.status(400).json({ success: false, message: "Nothing to reorder." });
+    }
+
+    await StoreCategory.bulkWrite(
+      order.map((id, i) => ({
+        updateOne: { filter: { _id: id }, update: { $set: { sortOrder: i } } },
+      }))
+    );
+
+    res.json({ success: true, count: order.length });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }

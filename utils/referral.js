@@ -266,6 +266,13 @@ const markCouponUsed = async ({ couponCode, userId, email, orderId, discount }) 
       {
         $inc:  { usedCount: 1 },
         $push: { usedBy: { user: userId, email, orderId, discount, at: new Date() } },
+
+        /* Rok ab bikri ban chuki — use hata do.
+
+           Chhodna zaroori hai: coupon "used" ho chuka hai, par rok
+           padi rehti to admin ko "reserved" dikhta rehta aur sweep
+           har 20 minute mein use chhodne ki koshish karta. */
+        $set:  { reservedFor: null, reservedOrderId: "", reservedAt: null },
       }
     );
   } catch (err) {
@@ -278,17 +285,26 @@ const markCouponUsed = async ({ couponCode, userId, email, orderId, discount }) 
  * pehle se 12 use kar rahe hain. Isliye coupon ki teeno cheezein
  * ek hi string mein pack karte hain: "CODE|discount|referrerId".
  */
-const encodePromo = ({ couponCode = "", discount = 0, referrerId = "" }) =>
-  couponCode ? `${couponCode}|${discount}|${referrerId || ""}` : "";
+const encodePromo = ({ couponCode = "", discount = 0, referrerId = "", loyaltyPercent = 0 }) =>
+  couponCode
+    ? `${couponCode}|${discount}|${referrerId || ""}|${loyaltyPercent || 0}`
+    : "";
 
 const decodePromo = (raw) => {
-  if (!raw) return { couponCode: "", discountAmount: 0, referrerId: null };
+  if (!raw) return { couponCode: "", discountAmount: 0, referrerId: null, loyaltyPercent: 0 };
 
-  const [couponCode = "", discount = "0", referrerId = ""] = String(raw).split("|");
+  /* ⚠️ Chautha hissa (loyaltyPercent) baad mein juda hai.
+     Purane order ke notes mein wo hai hi nahi — tab `undefined`
+     aata hai aur 0 ban jaata hai. Isliye webhook se aane wale
+     purane payment bhi theek chalte hain. */
+  const [couponCode = "", discount = "0", referrerId = "", percent = "0"] =
+    String(raw).split("|");
+
   return {
     couponCode,
     discountAmount: Number(discount) || 0,
     referrerId:     referrerId || null,
+    loyaltyPercent: Number(percent) || 0,
   };
 };
 

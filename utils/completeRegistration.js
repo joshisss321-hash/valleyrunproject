@@ -3,6 +3,7 @@ const OrderKit = require("../models/OrderKit");
 const { applyKit } = require("./eventPackages");
 const { generateBib } = require("./bib");
 const { markCouponUsed, creditReferral } = require("./referral");
+const Coupon = require("../models/Coupon");
 const sendEmail = require("./sendEmail");
 
 /* ── Marketing attribution ──────────────────────────────────────
@@ -68,6 +69,7 @@ const completeRegistration = async ({
   amountPaid    = 0,
   couponCode    = "",
   discountAmount = 0,
+  loyaltyPercent = 0,
   referrerId    = null,
 }) => {
   /* ── Confirmation email ki jagah SABSE PEHLE pakdo ──────
@@ -159,6 +161,36 @@ const completeRegistration = async ({
   const finalAmount = kit ? kit.payable : amountPaid;
 
   let registration;
+  /* ── Loyalty percent ──
+
+     Verify wala raasta ise Razorpay ke notes se seedha bhejta hai.
+     Webhook wala raasta nahi bhej sakta: `routes/webhook.js` ko
+     chhuna mana hai (wo roz chalti registrations ka raasta hai).
+
+     Isliye jab na mile to yahan nikal lete hain. Discount aur
+     asli daam dono pata hain, to percent seedha ban jaata hai:
+         399 → 40  ⇒ 10%
+         699 → 112 ⇒ 16%
+
+     Ye sirf RECORD ke liye hai. Paisa pehle hi Razorpay par tay ho
+     chuka hai; is number se koi hisaab nahi hota. */
+  let percentToStore = Number(loyaltyPercent) || 0;
+
+  if (!percentToStore && couponCode && discountAmount > 0) {
+    /* ⚠️ Sirf LOYALTY coupon par. Bina is jaanch ke referral aur
+       manual coupon bhi "loyaltyPercent" le lete, aur admin ki
+       report mein wo loyalty ki bikri gini jaati — jo jhooth hai. */
+    const isLoyalty = await Coupon.exists({
+      code: String(couponCode).toUpperCase(),
+      kind: "loyalty",
+    }).catch(() => null);
+
+    if (isLoyalty) {
+      const base = (Number(amountPaid) || 0) + Number(discountAmount);
+      if (base > 0) percentToStore = Math.round((discountAmount / base) * 100);
+    }
+  }
+
   try {
     registration = await Registration.create({
       user:        user._id,
@@ -179,6 +211,7 @@ const completeRegistration = async ({
       bibNumber,
       couponCode,
       discountAmount,
+      loyaltyPercent: percentToStore,
       ...(attribution ? { attribution } : {}),
       statusHistory: [{ status: "pending", note: "Registration confirmed", at: new Date() }],
     });

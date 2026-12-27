@@ -23,13 +23,20 @@ const num = (v, def) => {
 ═══════════════════════════════════════════════════ */
 router.get("/products", async (req, res) => {
   try {
-    const { category, q, min, max, sort, inStock } = req.query;
+    const { category, q, min, max, sort, inStock, flag } = req.query;
     const page = Math.max(1, num(req.query.page, 1));
     const limit = Math.min(60, Math.max(1, num(req.query.limit, 24)));
 
-    /* `$ne: "medal"` — `kind: "store"` NAHI. Purane products mein ye
-       field hai hi nahi, to barabari wala filter unhe gayab kar deta. */
-    const filter = { isPublished: true, kind: { $ne: "medal" } };
+    /* Ab MEDALS BHI yahin dikhte hain.
+
+       Pehle yahan `kind: { $ne: "medal" }` tha kyunki medal ki
+       apni alag dukaan thi. Ab Valley Store hi ek dukaan hai aur
+       medals uski "Medals & Collectibles" category hain.
+
+       `kind: "medal"` andar bana hua hai — usi se shipping free
+       rehti hai aur bulk chhoot lagti hai. Customer ko wo kahin
+       nahi dikhta. */
+    const filter = { isPublished: true };
 
     if (category) {
       const cat = await StoreCategory.findOne({ slug: category, isPublished: true })
@@ -40,6 +47,18 @@ router.get("/products", async (req, res) => {
       }
       filter.categories = cat._id;
     }
+
+    /* ── Featured / Bestseller / New arrival / Offer ──
+       Teeno nishaan admin se lagte hain (database-driven), yahan
+       koi andaza nahi lagaya jaata.
+
+       "offer" alag hai: uska koi flag nahi hota, wo daam se tay
+       hota hai — MRP asli daam se zyada ho tabhi. Isliye wo JS
+       mein chhanta jaata hai (neeche), kyunki MRP variant ke andar
+       bhi ho sakti hai. */
+    if (flag === "featured")   filter.isFeatured   = true;
+    if (flag === "bestseller") filter.isBestSeller = true;
+    if (flag === "new")        filter.isNewArrival = true;
 
     if (q && String(q).trim()) {
       const safe = String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -59,6 +78,10 @@ router.get("/products", async (req, res) => {
     if (minP !== null && !isNaN(minP)) shaped = shaped.filter((p) => p.priceTo >= minP);
     if (maxP !== null && !isNaN(maxP)) shaped = shaped.filter((p) => p.priceFrom <= maxP);
     if (inStock === "1") shaped = shaped.filter((p) => p.inStock);
+
+    /* Offer = sach mein kata hua daam. Jhootha "SALE" nahi —
+       `priceRange` MRP tabhi deta hai jab wo asli daam se zyada ho. */
+    if (flag === "offer") shaped = shaped.filter((p) => p.discountPercent > 0);
 
     const raw = new Map(products.map((p) => [String(p._id), p]));
     const orig = (p) => raw.get(String(p._id)) || {};
@@ -98,7 +121,7 @@ router.get("/products", async (req, res) => {
 ═══════════════════════════════════════════════════ */
 router.get("/products/:slug", async (req, res) => {
   try {
-    const p = await StoreProduct.findOne({ slug: req.params.slug, isPublished: true, kind: { $ne: "medal" } })
+    const p = await StoreProduct.findOne({ slug: req.params.slug, isPublished: true })
       .populate("categories", "name slug")
       .lean();
 
@@ -110,7 +133,6 @@ router.get("/products/:slug", async (req, res) => {
       ? await StoreProduct.find({
           _id: { $ne: p._id },
           isPublished: true,
-          kind: { $ne: "medal" },
           categories: { $in: catIds },
         }).limit(8).lean()
       : [];
@@ -129,13 +151,76 @@ router.get("/products/:slug", async (req, res) => {
 /* ═══════════════════════════════════════════════════
    GET /api/store/categories
 ═══════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════
+   GET /showcase?per=4
+
+   Homepage ke liye: har category ke kuch products, EK call mein.
+
+   Alag-alag call karne se homepage par 5–6 request lagti, aur
+   mobile par wo saaf dikhti hai. Yahan sab ek saath.
+
+   ⚠️ Sirf published, sirf non-medal. Khali category bheji hi
+   nahi jaati — homepage par khali heading se bura kuch nahi.
+═══════════════════════════════════════════════ */
+router.get("/showcase", async (req, res) => {
+  try {
+    const per = Math.min(12, Math.max(1, num(req.query.per, 4)));
+
+    const cats = await StoreCategory.find({ isPublished: true })
+      .sort({ sortOrder: 1, name: 1 })
+      .lean();
+
+    const all = await StoreProduct.find({ isPublished: true })
+      .populate("categories", "name slug")
+      .lean();
+
+    /* Kis kram se chunein: pehle featured, phir bestseller, phir
+       naye. Admin ke nishaan hi faisla karte hain — "popular" ka
+       andaza nahi lagaya jaata. */
+    const rank = (p) =>
+      (p.isFeatured ? 0 : p.isBestSeller ? 1 : p.isNewArrival ? 2 : 3);
+
+    const groups = [];
+    for (const c of cats) {
+      const mine = all
+        .filter((p) => (p.categories || []).some((x) => String(x._id) === String(c._id)))
+        .sort((a, b) =>
+          rank(a) - rank(b) ||
+          (a.sortOrder || 0) - (b.sortOrder || 0) ||
+          new Date(b.createdAt) - new Date(a.createdAt));
+
+      if (!mine.length) continue;   // khali category homepage par nahi
+
+      groups.push({
+        _id: c._id,
+        name: c.name,
+        slug: c.slug,
+        description: c.description || "",
+        image: c.image || "",
+        imageAlt: c.imageAlt || "",
+        total: mine.length,
+        products: mine.slice(0, per).map(publicProduct),
+      });
+    }
+
+    res.json({ success: true, categories: groups });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get("/categories", async (_req, res) => {
   try {
     const cats = await StoreCategory.find({ isPublished: true })
       .sort({ sortOrder: 1, name: 1 })
       .lean();
 
-    // Har category mein kitne live products — khali category dikhane ka fayda nahi
+    /* Har category mein kitne live products — khali category
+       dikhane ka fayda nahi.
+
+       Medals ab ginti mein aate hain, kyunki wo ab isi store ki
+       "Medals & Collectibles" category hain. Pehle yahan unhe
+       hataya jaata tha, jab unki dukaan alag thi. */
     const counts = await StoreProduct.aggregate([
       { $match: { isPublished: true } },
       { $unwind: "$categories" },

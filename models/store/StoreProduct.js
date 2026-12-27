@@ -15,6 +15,22 @@ const variantSchema = new mongoose.Schema(
     stock:    { type: Number, default: 0, min: 0 },
     weightGm: { type: Number, default: 0 },               // shipping ka hisaab
 
+    /* Checkout par roka hua maal — product ke top-level `reserved`
+       jaisa hi, par is variant ka apna.
+
+       Dikhne wala maal = stock − reserved.
+
+       `stock` tabhi ghatta hai jab paisa sach mein aa jaye; tab tak
+       sirf yahan rok lagti hai. Isse ek saath do log aakhri M size
+       nahi le sakte, aur payment fail hone par maal wapas khul
+       jaata hai. */
+    reserved:  { type: Number, default: 0, min: 0 },
+
+    /* Is variant ka apna bika hua — admin ko "kaunsa size chalta
+       hai" dekhne ke liye. Product ka apna soldCount alag se chalta
+       rehta hai. */
+    soldCount: { type: Number, default: 0, min: 0 },
+
     isActive: { type: Boolean, default: true },           // bik raha hai ya nahi
   },
   { _id: true }

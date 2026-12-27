@@ -7,7 +7,10 @@ const MedalSettings = require("../../models/store/MedalSettings");
 const razorpay      = require("../../config/rozarpay");
 const { generateOrderNo } = require("../../utils/store/orderNo");
 const { reserveMany, release, releaseOrder, sweepExpired } = require("../../utils/store/medalStock");
-const { validSignature, markPaid, markFailed } = require("../../utils/store/medalOrder");
+/* Ab unified module se. Webhook bhi yahi use karta hai — dono
+   raaste ek hi code se guzren, warna do alag idempotency
+   implementation ek hi order par race karti. */
+const { validSignature, markPaid, markFailed } = require("../../utils/store/order");
 
 /* ═══════════════════════════════════════════════════════════════
    MEDAL STORE — checkout

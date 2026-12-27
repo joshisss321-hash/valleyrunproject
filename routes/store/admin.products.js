@@ -61,16 +61,103 @@ const sanitise = (data) => {
   if (data.mrp !== undefined) data.mrp = data.mrp ? nonNeg(data.mrp) : null;
 
   if (Array.isArray(data.variants)) {
-    data.variants = data.variants.map((v) => ({
-      ...v,
-      price: nonNeg(v.price),
-      stock: nonNeg(v.stock),
-      weightGm: nonNeg(v.weightGm),
-      mrp: v.mrp ? nonNeg(v.mrp) : null,
-    }));
+    data.variants = data.variants.map((v) => {
+      /* ⚠️ `reserved` aur `soldCount` client se KABHI nahi lete.
+
+         Pehle yahan `...v` tha, jo client ka bheja hua sab kuch
+         aage de deta tha. Do tarah se nuksaan hota:
+
+         1. Admin form in dono ko bhejta hi nahi, to save karte hi
+            subdocument dobara banta aur `reserved` 0 ho jaata —
+            jabki kisi ka checkout chal raha hota. Us maal par rok
+            gayab, aur wahi piece doosre ko bhi bik jaata.
+         2. Koi jaan-bujh kar `reserved: 0` bhej kar oversell
+            kara sakta tha.
+
+         Asli ginti DB ki hai. Niche PUT mein wo _id se wapas
+         chipkayi jaati hai. */
+      const { reserved, soldCount, ...rest } = v;
+      return {
+        ...rest,
+        price: nonNeg(v.price),
+        stock: nonNeg(v.stock),
+        weightGm: nonNeg(v.weightGm),
+        mrp: v.mrp ? nonNeg(v.mrp) : null,
+      };
+    });
   }
   return data;
 };
+
+/* ───────────────────────────────────────────────────────────────
+   Client ke bheje variants par DB ki asli ginti wapas chipkao.
+
+   Jo variant pehle se hai (wahi _id), uska `reserved` aur
+   `soldCount` DB wala hi rahega. Naye variant par dono 0.
+
+   Saath hi: kisi variant ka stock uske apne `reserved` se neeche
+   nahi ja sakta — warna jo maal kisi ke checkout mein ruka hai wo
+   "hai hi nahi" ho jaata.
+─────────────────────────────────────────────────────────────── */
+const keepVariantCounts = (incoming, existing) => {
+  const old = new Map(
+    (existing?.variants || []).map((v) => [String(v._id), v])
+  );
+
+  const problems = [];
+
+  /* ── Hataya gaya variant ──
+     Agar koi purana variant nayi list mein hai hi nahi, matlab admin
+     ne use delete kiya. Jispar abhi rok lagi hai use hatane se wo
+     maal gayab ho jaata jabki kisi ka checkout chal raha hota.
+
+     Jo bik chuka hai use bhi nahi hataate — purane order ki line
+     usi variantId se judi hai, aur uske bina order mein "kaun sa
+     size tha" ka jawab hamesha ke liye chala jaata. */
+  const sentIds = new Set(
+    (incoming || []).map((v) => (v._id ? String(v._id) : "")).filter(Boolean)
+  );
+  for (const [id, prev] of old) {
+    if (sentIds.has(id)) continue;
+    if ((prev.reserved || 0) > 0) {
+      problems.push(
+        `${prev.label || "A size"} cannot be removed — ${prev.reserved} ` +
+        `${prev.reserved === 1 ? "piece is" : "pieces are"} held in a checkout right now.`
+      );
+    } else if ((prev.soldCount || 0) > 0) {
+      problems.push(
+        `${prev.label || "A size"} cannot be removed — it has been sold ` +
+        `${prev.soldCount} ${prev.soldCount === 1 ? "time" : "times"}. ` +
+        `Switch it off instead, so old orders still make sense.`
+      );
+    }
+  }
+
+  const out = (incoming || []).map((v) => {
+    const prev = v._id ? old.get(String(v._id)) : null;
+    const reserved  = prev ? (prev.reserved  || 0) : 0;
+    const soldCount = prev ? (prev.soldCount || 0) : 0;
+
+    if (reserved > 0 && Number(v.stock) < reserved) {
+      problems.push(
+        `${v.label || "A size"}: ${reserved} ${reserved === 1 ? "piece is" : "pieces are"} ` +
+        `held in a checkout right now, so its stock cannot go below ${reserved}.`
+      );
+    }
+
+    return { ...v, reserved, soldCount };
+  });
+
+  return { variants: out, problems };
+};
+
+/* Medal ke products is admin se chhue hi nahi jaane chahiye — unka
+   apna admin hai (`admin.medals.js`) apne niyam ke saath.
+
+   `$ne: "medal"` likha hai, `kind: "store"` NAHI — purane products
+   mein `kind` field hai hi nahi aur wo yahin se sambhale jaate
+   hain. */
+const NOT_MEDAL = { kind: { $ne: "medal" } };
 
 /* ── GET /  — list, filter, paginate ── */
 router.get("/", async (req, res) => {
@@ -112,7 +199,8 @@ router.get("/", async (req, res) => {
 /* ── GET /:id ── */
 router.get("/:id", async (req, res) => {
   try {
-    const p = await StoreProduct.findById(req.params.id).populate("categories", "name slug");
+    const p = await StoreProduct.findOne({ _id: req.params.id, ...NOT_MEDAL })
+      .populate("categories", "name slug");
     if (!p) return res.status(404).json({ success: false, message: "Product not found" });
     res.json({ success: true, product: p });
   } catch (err) {
@@ -130,6 +218,17 @@ router.post("/", async (req, res) => {
     }
 
     data.slug = await uniqueSlug(StoreProduct, req.body.slug || data.name);
+
+    /* Naya product hamesha general store ka. `kind` WRITABLE mein hai
+       hi nahi, par yahan saaf likh dena behtar — koi galti se medal
+       na bana de. */
+    data.kind = "store";
+
+    /* Naye variants par ginti hamesha 0 se — client ki bheji hui
+       nahi (sanitise ne hata di hai, ye sirf pakka karne ko). */
+    if (Array.isArray(data.variants)) {
+      data.variants = data.variants.map((v) => ({ ...v, reserved: 0, soldCount: 0 }));
+    }
 
     const product = await StoreProduct.create(data);
 
@@ -151,11 +250,39 @@ router.post("/", async (req, res) => {
 /* ── PUT /:id ── */
 router.put("/:id", async (req, res) => {
   try {
-    const existing = await StoreProduct.findById(req.params.id);
+    const existing = await StoreProduct.findOne({ _id: req.params.id, ...NOT_MEDAL });
     if (!existing) return res.status(404).json({ success: false, message: "Product not found" });
 
     const before = totalStock(existing);
     const data = sanitise(pickWritable(req.body));
+
+    /* ── Rok lage hue maal ka bachav ──
+       Product ke apne stock par: wo `reserved` se neeche nahi ja
+       sakta, warna kisi ke checkout ka maal gayab ho jaata. */
+    if (data.stock !== undefined && data.stock < (existing.reserved || 0)) {
+      return res.status(409).json({
+        success: false,
+        code: "HELD_STOCK",
+        message:
+          `${existing.reserved} ${existing.reserved === 1 ? "piece is" : "pieces are"} held in a ` +
+          `checkout right now, so stock cannot go below ${existing.reserved}. ` +
+          `Try again in a few minutes.`,
+      });
+    }
+
+    /* Variant par wahi rok, aur DB ki asli ginti wapas chipkana */
+    if (data.variants !== undefined) {
+      const kept = keepVariantCounts(data.variants, existing);
+      if (kept.problems.length) {
+        return res.status(409).json({
+          success: false,
+          code: "HELD_STOCK",
+          problems: kept.problems,
+          message: kept.problems.join(" "),
+        });
+      }
+      data.variants = kept.variants;
+    }
 
     // Slug tabhi badlo jab admin ne khud bheja ho — purane link na tootein
     if (req.body.slug && req.body.slug !== existing.slug) {
@@ -182,7 +309,7 @@ router.put("/:id", async (req, res) => {
 /* ── PATCH /:id/publish  — ek click mein live / band ── */
 router.patch("/:id/publish", async (req, res) => {
   try {
-    const p = await StoreProduct.findById(req.params.id);
+    const p = await StoreProduct.findOne({ _id: req.params.id, ...NOT_MEDAL });
     if (!p) return res.status(404).json({ success: false, message: "Product not found" });
 
     p.isPublished = req.body.isPublished !== undefined
@@ -201,8 +328,18 @@ router.patch("/:id/publish", async (req, res) => {
    line toot jaati hai. Aise product ko sirf band kar dete hain. */
 router.delete("/:id", async (req, res) => {
   try {
-    const p = await StoreProduct.findById(req.params.id);
+    const p = await StoreProduct.findOne({ _id: req.params.id, ...NOT_MEDAL });
     if (!p) return res.status(404).json({ success: false, message: "Product not found" });
+
+    /* Jiska maal abhi kisi ke checkout mein ruka hai use mat hatao —
+       20 minute mein ya to bik jayega ya rok khud chhoot jayegi. */
+    if ((p.reserved || 0) > 0) {
+      return res.status(409).json({
+        success: false,
+        code: "HELD_STOCK",
+        message: "Someone is checking out with this product right now. Try again in a few minutes.",
+      });
+    }
 
     if ((p.soldCount || 0) > 0) {
       p.isPublished = false;
