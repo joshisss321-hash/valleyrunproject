@@ -547,7 +547,28 @@ const siblingCoupon = async ({ userId, campaign }) => {
   return { exists: true, phoneTail: phone.slice(-4) };
 };
 
+/* Is user ka number kisi AUR eligible account par bhi hai?
+
+   ⚠️ Sirf "do account ek number par" kaafi nahi — doosre account
+   ki apni paid registration bhi honi chahiye. Warna ek dummy
+   account bana kar kisi ka bhi coupon rokna aasaan ho jaata.
+
+   true matlab: ye group admin ke faisle ka intezaar kar raha hai,
+   aur iska coupon apne aap nahi banna chahiye. */
+const phoneSharedWithOther = async (userId) => {
+  const me = await User.findById(userId).select("phone").lean();
+  const phone = normalisePhone(me?.phone);
+  if (phone.length !== 10) return false;
+
+  const { groups } = await groupEligibleByPhone();
+  const group = groups.find((g) => g.phone === phone);
+  if (!group) return false;
+
+  return group.accounts.length > 1;
+};
+
 module.exports = {
+  phoneSharedWithOther,
   sendCouponEmail,
   RESERVE_MINUTES,
   makeUniqueCode,

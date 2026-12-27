@@ -388,8 +388,27 @@ router.get("/loyalty", protectUser, async (req, res) => {
       ? await Coupon.findOne({ owner: req.user._id, kind: "loyalty", campaign: campaign._id })
       : null;
 
-    /* Nahi hai aur campaign chalu hai to abhi bana do */
+    /* ⚠️ Shared-phone wale account ka coupon YAHAN nahi banta.
+
+       Ek number par do eligible account hain (live par aise 123).
+       Un par kaunsa account coupon paaye, ye ADMIN tay karta hai
+       — review queue mein. Profile khudbakhud bana deta to jo
+       pehle apna profile khol leta usi ko mil jaata, aur admin
+       ka faisla bekaar ho jaata. Wo bhi chupke se — kisi ko pata
+       bhi na chalta.
+
+       Isliye pehle dekhte hain ki is number par koi aur eligible
+       account to nahi. Agar hai, to kuch nahi banate: banda
+       "aapka reward tayyar ho raha hai" dekhta hai aur admin ke
+       chunne par use mil jaata hai. */
+    let heldForReview = false;
     if (!coupon && campaign) {
+      const shared = await loyalty.phoneSharedWithOther(req.user._id);
+      if (shared) heldForReview = true;
+    }
+
+    /* Nahi hai aur campaign chalu hai to abhi bana do */
+    if (!coupon && campaign && !heldForReview) {
       const r = await loyalty.ensureCoupon({
         userId: req.user._id,
         name:   req.user.name,
@@ -420,7 +439,15 @@ router.get("/loyalty", protectUser, async (req, res) => {
         });
       }
 
-      return res.json({ success: true, eligible: true, coupon: null });
+      return res.json({
+        success: true,
+        eligible: true,
+        coupon: null,
+        /* ⚠️ "eligible: true, coupon: null" ka matlab "aap eligible
+           nahi" NAHI hai. Frontend ko wajah chahiye, warna wo galat
+           baat likh dega. */
+        pending: heldForReview ? "shared-phone" : (campaign ? "preparing" : "no-campaign"),
+      });
     }
 
     /* Events ke naam — slug se customer ko kuch samajh nahi aata */
