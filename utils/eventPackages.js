@@ -402,6 +402,65 @@ const applyKit = async (orderId) => {
   return kit;
 };
 
+/* ── Size badalna, stock ke saath ──────────────────────────
+
+   Admin registration ki T-shirt size badalta hai (M se S). Sirf
+   Registration par label badal dena kaafi NAHI hai: M ka ek
+   piece hamesha ke liye bika hua gina jaata rehta, aur S ka
+   stock waisa ka waisa — yaani aap wahi shirt dobara bech dete
+   jo aapke paas hai hi nahi.
+
+   ⚠️ PEHLE nayi size se lo, PHIR purani wapas do.
+
+   Ulta karte to ek pal ke liye dono taraf stock badh jaata, aur
+   agar nayi size khatam nikli to hum purani already chhod chuke
+   hote — do customer ek hi piece par aa jaate. Is tarteeb mein
+   nayi size na mile to kuch hua hi nahi.
+
+   Lautata hai: { ok, reason? }
+──────────────────────────────────────────────────────────── */
+const moveKitSize = async ({ eventId, packageId, designId = "", fromLabel, toLabel }) => {
+  const from = String(fromLabel || "").trim();
+  const to   = String(toLabel   || "").trim();
+
+  if (from === to) return { ok: true, unchanged: true };
+
+  const dq = designQuery(designId);
+
+  /* 1. Nayi size se ek piece lo — sirf tab jab sach mein hai */
+  if (to) {
+    const taken = await KitSize.findOneAndUpdate(
+      { event: eventId, packageId, designId: dq, label: to, stock: { $gte: 1 } },
+      [{
+        $set: {
+          stock:     { $subtract: ["$stock", 1] },
+          soldCount: { $add: [{ $ifNull: ["$soldCount", 0] }, 1] },
+        },
+      }],
+      { new: true }
+    );
+
+    if (!taken) {
+      return { ok: false, reason: `Size ${to} is out of stock, so the change was not made.` };
+    }
+  }
+
+  /* 2. Purani size wapas — ab surakshit hai */
+  if (from) {
+    await KitSize.findOneAndUpdate(
+      { event: eventId, packageId, designId: dq, label: from },
+      [{
+        $set: {
+          stock:     { $add: ["$stock", 1] },
+          soldCount: { $max: [0, { $subtract: [{ $ifNull: ["$soldCount", 0] }, 1] }] },
+        },
+      }]
+    );
+  }
+
+  return { ok: true };
+};
+
 /* ── Bhooli hui rok saaf karo ─────────────────────────────
    Cron nahi hai, isliye safai wahin hoti hai jahan kaam ho raha
    hai — har naye order se pehle. Medal store bhi yahi karta hai. */
@@ -440,5 +499,6 @@ module.exports = {
   holdSize,
   releaseSize,
   applyKit,
+  moveKitSize,
   sweepHolds,
 };
