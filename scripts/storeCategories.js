@@ -60,6 +60,16 @@ const CATEGORIES = [
 ];
 
 (async () => {
+  /* ⚠️ Index apne aap mat banao.
+
+     Mongoose ka autoIndex default ON hai: sirf model require
+     karne se hi wo live DB par index bana deta hai. Ek baar
+     esa ho chuka hai — "sirf padhne wali" script ne production
+     par do index bana diye the. Dikhawe (dry-run) mein to
+     bilkul kuch nahi badalna chahiye. */
+  mongoose.set("autoIndex", false);
+  mongoose.set("autoCreate", false);
+
   await mongoose.connect(process.env.MONGODB_URI);
 
   const StoreCategory = require("../models/store/StoreCategory");
