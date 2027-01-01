@@ -36,6 +36,10 @@ const resolveLine = (product, variantId = null) => {
       mrp: Number(v.mrp) || null,
       stock: Number(v.stock) || 0,
       label: v.label || "",
+      /* Kapdon ke liye. Baaki variants mein khali — order par bhi
+         khali hi jaate hain, jo sach hai. */
+      colour: v.colour || "",
+      size: v.size || "",
       sku: v.sku || "",
       weightGm: Number(v.weightGm) || 0,
     };
@@ -43,6 +47,8 @@ const resolveLine = (product, variantId = null) => {
 
   return {
     ok: true,
+    colour: "",
+    size: "",
     price: Number(product.price) || 0,
     mrp: Number(product.mrp) || null,
     stock: Number(product.stock) || 0,
@@ -145,6 +151,10 @@ const publicProduct = (p) => {
       return {
         _id: v._id,
         label: v.label,
+        /* Kapdon ka picker inhi do par chalta hai. Khali hone par
+           wo khud seedhi list par gir jaata hai. */
+        colour: v.colour || "",
+        size: v.size || "",
         price: v.price,
         mrp: v.mrp && v.mrp > v.price ? v.mrp : null,
         inStock: left > 0,
@@ -157,6 +167,26 @@ const publicProduct = (p) => {
         left,
       };
     }),
+
+    /* Product page inhi se tay karta hai ki kaunsi spec table
+       dikhani hai. Khali block bhejne mein koi harj nahi — page
+       khali rows chhod deta hai, aadhi bhari table se behtar. */
+    productType: p.productType || "other",
+    medal: p.productType === "medal" ? {
+      material:      p.medal?.material      || "",
+      dimensions:    p.medal?.dimensions    || "",
+      finish:        p.medal?.finish        || "",
+      ribbonDetails: p.medal?.ribbonDetails || "",
+      packaging:     p.medal?.packaging     || "",
+    } : null,
+    clothing: p.productType === "clothing" ? {
+      fabric:           p.clothing?.fabric           || "",
+      gsm:              p.clothing?.gsm              || 0,
+      fit:              p.clothing?.fit              || "",
+      careInstructions: p.clothing?.careInstructions || "",
+      sizeChartImage:   p.clothing?.sizeChartImage   || "",
+      sizeChart:        p.clothing?.sizeChart        || [],
+    } : null,
 
     ingredients: p.ingredients || "",
     sourceRegion: p.sourceRegion || "",

@@ -154,6 +154,11 @@ const buildLines = async (raw) => {
       variantId: w.variantId || null,
       name:      product.name,
       variant:   r.label || "",
+      /* Variant ke apne field — server se, cart se nahi. Cart
+         sirf variantId bhejta hai; rang/size wahi hote hain jo
+         DB mein us variant par likhe hain. */
+      colour:    r.colour || "",
+      size:      r.size || "",
       sku:       r.sku || "",
       image:     product.featuredImage || (product.images?.[0]?.url || ""),
       qty:       w.qty,
@@ -177,6 +182,13 @@ const toOrderItems = (lines) =>
   lines.map((l) => ({
     product: l.product, variantId: l.variantId,
     name: l.name, variant: l.variant, sku: l.sku, image: l.image,
+    /* ⚠️ Order ka apna mapping hai — quote se alag.
+
+       Pehle maine sirf line-building aur quote mein colour/size
+       jode the, aur ye chhoot gaya. Test ne pakda: quote mein
+       "Black / L" dikhta tha par ORDER par khali jaata. Mahine
+       ke baad poochhte "kitni Black L bikin" to jawab 0 hota. */
+    colour: l.colour || "", size: l.size || "",
     qty: l.qty, unitPrice: l.unitPrice, lineTotal: l.lineTotal,
     weightGm: l.weightGm,
   }));
@@ -237,6 +249,10 @@ router.post("/quote", async (req, res) => {
       couponError,
       items: lines.map((l) => ({
         slug: l.slug, variantId: l.variantId, name: l.name, variant: l.variant,
+        /* Checkout page inhi se rang/size ke chips banata hai.
+           `variant` ("White / L") ko todna frontend ka kaam nahi —
+           server ke paas ye alag se hai hi. */
+        colour: l.colour || "", size: l.size || "", sku: l.sku || "",
         qty: l.qty, unitPrice: l.unitPrice, lineTotal: l.lineTotal,
       })),
     });

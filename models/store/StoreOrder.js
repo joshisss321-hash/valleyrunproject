@@ -9,7 +9,19 @@ const orderItemSchema = new mongoose.Schema(
     variantId: { type: mongoose.Schema.Types.ObjectId, default: null },
 
     name:      { type: String, required: true },
-    variant:   { type: String, default: "" },   // "500 g"
+    variant:   { type: String, default: "" },   // "500 g" ya "Black / L"
+
+    /* ⚠️ `variant` label mein rang aur size dono hote hain
+       ("Black / L"), par usse sawaal nahi poocha ja sakta —
+       "is mahine kitni Black L bikin" ke liye label ko todna
+       padta, jo galat jagah par galat kaam hai.
+
+       Isliye dono alag bhi rakhe jaate hain. Medal aur khane ke
+       saamaan par khali rehte hain. Purane 61 orders mein ye
+       field hai hi nahi — additive hai, kuch nahi toota. */
+    colour:    { type: String, default: "" },
+    size:      { type: String, default: "" },
+
     sku:       { type: String, default: "" },
     image:     { type: String, default: "" },
 

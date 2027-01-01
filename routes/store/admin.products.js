@@ -43,6 +43,14 @@ const WRITABLE = [
   "isPublished", "isFeatured", "isBestSeller", "isNewArrival", "sortOrder",
   "shippingNote", "returnNote", "isReturnable",
   "seoTitle", "seoDescription",
+
+  /* ⚠️ `kind` is list mein JAAN-BOOJH KAR nahi hai.
+
+     Wo batata hai ki product kis dukaan ka hai, aur medal-store
+     ka poora filter usi par chalta hai. Admin form se use badalne
+     dena matlab ek medal ko galti se store mein (ya ulta) bhej
+     dena — 61 live orders usi field se jude hain. */
+  "productType", "medal", "clothing",
 ];
 
 const pickWritable = (body) => {
@@ -51,9 +59,41 @@ const pickWritable = (body) => {
   return out;
 };
 
+const TYPES = ["medal", "clothing", "food", "other"];
+
 /* Daam aur stock kabhi minus mein na jaayein — galti se bhi nahi */
 const sanitise = (data) => {
   const nonNeg = (v) => Math.max(0, Number(v) || 0);
+
+  /* Anjaan kism aayi to "other" — body par bharosa nahi. Schema
+     bhi mana karta, par 500 dene se behtar hai saaf value lena. */
+  if (data.productType !== undefined && !TYPES.includes(data.productType)) {
+    data.productType = "other";
+  }
+
+  /* Nested blocks se sirf wahi field lete hain jo schema mein
+     hain. `...body.medal` aage dene se koi bhi kuch bhi chipka
+     sakta tha. */
+  if (data.medal && typeof data.medal === "object") {
+    const { material, dimensions, finish, ribbonDetails, packaging } = data.medal;
+    data.medal = { material, dimensions, finish, ribbonDetails, packaging };
+  }
+  if (data.clothing && typeof data.clothing === "object") {
+    const c = data.clothing;
+    data.clothing = {
+      fabric: c.fabric, gsm: nonNeg(c.gsm), fit: c.fit,
+      careInstructions: c.careInstructions,
+      sizeChartImage: c.sizeChartImage,
+      sizeChart: Array.isArray(c.sizeChart)
+        ? c.sizeChart.slice(0, 20).map((r) => ({
+            size: String(r?.size || "").slice(0, 12),
+            chest: String(r?.chest || "").slice(0, 12),
+            length: String(r?.length || "").slice(0, 12),
+            sleeve: String(r?.sleeve || "").slice(0, 12),
+          }))
+        : [],
+    };
+  }
 
   if (data.price !== undefined) data.price = nonNeg(data.price);
   if (data.stock !== undefined) data.stock = nonNeg(data.stock);
